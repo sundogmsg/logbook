@@ -1,0 +1,887 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Pilot Logbook</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Logbook">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#EEF1F3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0D1418" media="(prefers-color-scheme: dark)">
+<style>
+/* Layout: a flight-log ledger. Dense dated rows, one blue accent for actions,
+   mono figures that line up like a paper logbook's columns. */
+:root{
+  --bg:#EEF1F3; --surface:#FFFFFF; --ink:#12222C; --muted:#5A6A74; --line:#D3DADF;
+  --accent:#0E5A7C; --accent-ink:#FFFFFF; --soft:#E3EDF2; --warn:#A04A00; --warn-bg:#FBEBD9; --ok:#1B6B45;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0D1418; --surface:#141E24; --ink:#E5ECF0; --muted:#8FA1AC; --line:#25343C;
+  --accent:#66BDDC; --accent-ink:#06222D; --soft:#183039; --warn:#F0A25B; --warn-bg:#32220F; --ok:#6CCB9B; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0D1418; --surface:#141E24; --ink:#E5ECF0; --muted:#8FA1AC; --line:#25343C;
+  --accent:#66BDDC; --accent-ink:#06222D; --soft:#183039; --warn:#F0A25B; --warn-bg:#32220F; --ok:#6CCB9B; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:15px/1.4 var(--sans);padding-block:0;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:30}
+button,input,select,textarea{font:inherit;color:inherit}
+.wrap{max-width:760px;margin:0 auto;padding-bottom:96px}
+.num,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--bg);padding:12px 0 10px;border-bottom:1px solid var(--line)}
+.top .line1{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+h1{white-space:nowrap;font-size:19px;font-weight:600;margin:0;letter-spacing:-.01em}
+.stat{font-size:13px;color:var(--muted)}
+.chip{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--accent);font-weight:500}
+.chip.warn{background:var(--warn-bg);color:var(--warn)}
+.tools{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.tools input[type=search]{flex:1 1 100%;min-width:0}
+input,select,textarea{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:9px 10px;min-height:42px;width:100%}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.tools select{flex:1 1 0;min-width:0}
+button{cursor:pointer}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:9px 14px;min-height:42px;font-weight:500}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.danger{color:var(--warn);border-color:var(--warn)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.list{margin:0;padding:0;list-style:none}
+.row{display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:4px 12px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:11px 2px;align-items:center}
+.row:hover{background:var(--soft)}
+.row .d{font-family:var(--mono);font-size:12.5px;color:var(--muted);line-height:1.25}
+.row .d b{display:block;font-weight:500;color:var(--ink);font-size:13px}
+.row .r{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .s{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .h{text-align:right;font-family:var(--mono);font-size:17px;font-weight:500}
+.row .h small{display:block;font-size:10.5px;letter-spacing:.06em;color:var(--muted);font-weight:400}
+.more{margin:14px 0;text-align:center}
+.empty{padding:36px 0;text-align:center;color:var(--muted)}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:25;background:var(--surface);border-top:1px solid var(--line);display:flex;justify-content:center;
+  padding:0 max(8px,env(safe-area-inset-left,0px)) env(safe-area-inset-bottom,0px) max(8px,env(safe-area-inset-right,0px))}
+nav.tabs .in{display:flex;width:100%;max-width:760px}
+nav.tabs button{flex:1;border:0;background:none;padding:12px 4px;font-size:13px;color:var(--muted);font-weight:500;border-top:2px solid transparent}
+nav.tabs button[aria-selected=true]{color:var(--accent);border-top-color:var(--accent)}
+.fab{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(68px + env(safe-area-inset-bottom,0px));z-index:24;width:54px;height:54px;border-radius:50%;
+  border:0;background:var(--accent);color:var(--accent-ink);font-size:28px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+section.panel{padding-top:16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:0;border:1px solid var(--line);border-radius:8px;background:var(--surface);overflow:hidden}
+.tile{padding:12px 14px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0}
+.tile .k{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.tile .v{font-family:var(--mono);font-size:22px;font-weight:500;margin-top:2px}
+h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:24px 0 8px;font-weight:600}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 12px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+td.mono{font-family:var(--mono)}
+.bars{display:grid;gap:6px}
+.bar{display:grid;grid-template-columns:44px 1fr 56px;gap:10px;align-items:center;font-size:13px}
+.bar i{display:block;height:14px;background:var(--accent);border-radius:2px;min-width:2px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px}
+.card + .card{margin-top:12px}
+.card h3{margin:0 0 4px;font-size:16px}
+.card p{margin:4px 0 12px;color:var(--muted)}
+.card .actions{display:flex;gap:8px;flex-wrap:wrap}
+.banner{background:var(--warn-bg);color:var(--warn);padding:10px 12px;border-radius:6px;margin:12px 0;font-size:13.5px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(80px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:9px 14px;border-radius:6px;z-index:60;font-size:14px;max-width:90vw}
+/* editor sheet */
+.sheet{position:fixed;inset:0;z-index:50;background:var(--bg);overflow:auto;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.sheet header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(10px + env(safe-area-inset-top,0px)) 0 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+.sheet header h2{margin:0;font-size:16px;text-transform:none;letter-spacing:0;color:var(--ink)}
+.sheet .body{max-width:760px;margin:0 auto;padding:16px 0 calc(40px + env(safe-area-inset-bottom,0px))}
+.sheet header{max-width:none}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid .full{grid-column:1/-1}
+label.f{display:block;font-size:12px;color:var(--muted);font-weight:500}
+label.f > *{margin-top:4px;color:var(--ink);font-weight:400}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:14px 0 0;padding:12px;background:var(--surface);min-width:0}
+legend{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:0 6px;font-weight:600}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg label{flex:1;text-align:center;position:relative}
+.seg input{position:absolute;opacity:0;inset:0;width:100%;height:100%;min-height:0;cursor:pointer}
+.seg span{display:block;padding:10px 6px;font-size:14px;background:var(--surface)}
+.seg input:checked + span{background:var(--accent);color:var(--accent-ink);font-weight:500}
+.seg input:focus-visible + span{outline:2px solid var(--accent);outline-offset:-2px}
+.cols{display:grid;gap:8px 10px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.cols .gt{grid-column:1/-1;font-size:12px;color:var(--muted);font-weight:600;margin-top:6px}
+.cols label{font-size:11px;color:var(--muted)}
+.cols input{padding:7px 8px;min-height:38px;font-family:var(--mono)}
+details summary{cursor:pointer;font-weight:500;padding:4px 0}
+.sumline{font-family:var(--mono);font-size:13px;color:var(--muted);margin-top:8px}
+.flag{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:11px 2px}
+.flag:hover{background:var(--soft)}
+.flag .c{font-family:var(--mono);font-size:12px;font-weight:500;color:var(--warn);background:var(--warn-bg);border-radius:4px;padding:2px 6px;align-self:start;min-width:48px;text-align:center}
+.flag .c.chk{color:var(--muted);background:var(--soft)}
+.flag .t{font-size:13.5px}
+.flag .dt{font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:2px}
+.meter{display:grid;grid-template-columns:76px minmax(0,1fr) 96px;gap:10px;align-items:center;font-size:13px;margin:9px 0}
+.meter .trk{height:10px;background:var(--soft);border-radius:2px;overflow:hidden}
+.meter .trk i{display:block;height:100%;background:var(--accent)}
+.meter.hi .trk i{background:var(--warn)}
+.meter .val{text-align:right;font-family:var(--mono)}
+.chip.sm{font-size:10.5px;padding:1px 6px;margin-right:5px;vertical-align:1px}
+.note{font-size:13px;color:var(--muted)}
+.note a{color:var(--accent)}
+.note ul{margin:6px 0 10px;padding-left:18px}
+@media (max-width:420px){.row{grid-template-columns:70px minmax(0,1fr) auto}}
+@media (prefers-reduced-motion:no-preference){.sheet{animation:up .16s ease-out}@keyframes up{from{transform:translateY(14px);opacity:.4}to{transform:none;opacity:1}}}
+</style>
+
+<div class="wrap" id="app">
+  <header class="top">
+    <div class="line1"><h1>Pilot Logbook</h1><span id="status" class="stat"></span></div>
+    <div class="tools" id="tools">
+      <input id="q" type="search" placeholder="Search route, type, registration, name" aria-label="Search entries">
+      <select id="ftype" aria-label="Filter by aircraft type"><option value="">All types</option></select>
+      <select id="fyear" aria-label="Filter by year"><option value="">All years</option></select>
+    </div>
+  </header>
+  <main id="view"></main>
+</div>
+<button class="fab" id="fab" aria-label="Add flight">+</button>
+<nav class="tabs" aria-label="Sections"><div class="in" role="tablist">
+  <button role="tab" data-tab="log" aria-selected="true">Log</button>
+  <button role="tab" data-tab="totals" aria-selected="false">Totals</button>
+  <button role="tab" data-tab="duty" aria-selected="false" id="tabDuty">Duty</button>
+  <button role="tab" data-tab="file" aria-selected="false">File</button>
+</div></nav>
+<div id="sheetHost"></div>
+<div id="toastHost"></div>
+
+<script src="jszip.min.js"></script>
+<script>
+(function(){
+'use strict';
+/* ---------- helpers ---------- */
+const $=s=>document.querySelector(s);
+const colName=n=>{let s='';while(n>0){const m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26)}return s};
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const unesc=s=>s.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&#(\d+);/g,(m,d)=>String.fromCharCode(+d)).replace(/&amp;/g,'&');
+const serialToISO=s=>new Date(Math.round((s-25569)*86400)*1000).toISOString().slice(0,10);
+const isoToSerial=iso=>{const [y,m,d]=iso.split('-').map(Number);return Math.round(Date.UTC(y,m-1,d)/86400000)+25569};
+const f1=n=>(Math.round((n+1e-9)*10)/10).toFixed(1);
+const r1=n=>Math.round((n+1e-9)*10)/10;
+const sumC=(e,cols)=>cols.reduce((a,c)=>a+(+e.v[c]||0),0);
+const hoursOf=e=>sumC(e,[9,10,11,12,13,14,15,16,17,18,19,20]);
+const PIC=[10,13,16,19], CP=[11,14,17,20], DUAL=[9,12,15,18], NIGHT=[12,13,14,18,19,20];
+
+/* ---------- state ---------- */
+const S={entries:[],seq:0,zip:null,buf:null,fileName:'',sample:false,dirty:false,tab:'log',shown:80,
+  meta:null,loaded:false,q:'',ftype:'',fyear:'',ver:0,fv:-1,flags:[],flagMap:new Map(),rs:[],from:isoToSerial('2022-12-12')};
+try{const f=localStorage.getItem('dutyFrom');if(f&&/^\d{4}-\d\d-\d\d$/.test(f))S.from=isoToSerial(f)}catch(e){}
+
+/* ---------- toast ---------- */
+let toastT;
+function toast(msg){const h=$('#toastHost');h.innerHTML='<div class="toast" role="status">'+esc(msg)+'</div>';clearTimeout(toastT);toastT=setTimeout(()=>h.innerHTML='',3200)}
+
+/* ---------- xlsx parse ---------- */
+function parseSst(xml){const out=[];const re=/<si>([\s\S]*?)<\/si>/g;let m;while((m=re.exec(xml))){let t='';const tr=/<t[^>]*>([\s\S]*?)<\/t>/g;let x;while((x=tr.exec(m[1])))t+=x[1];out.push(unesc(t))}return out}
+function parseSheet(xml,sst){
+  const rowRe=/<row r="(\d+)"([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g;let m;
+  const entries=[];let headerEnd=-1,totalsStart=-1,totalsRow=0,rowAttrs='';const styles={};
+  while((m=rowRe.exec(xml))){
+    const rn=+m[1];if(rn<5)continue;
+    if(headerEnd<0){headerEnd=m.index;rowAttrs=m[2]}
+    const body=m[4]||'';const v={},st={};
+    const cellRe=/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;let c;
+    while((c=cellRe.exec(body))){
+      const L=c[1];let idx=0;for(const ch of L)idx=idx*26+ch.charCodeAt(0)-64;
+      const sm=/ s="(\d+)"/.exec(c[2]);if(sm){st[L]=sm[1];if(!styles[L])styles[L]=sm[1]}
+      if(idx>41||c[3]==null)continue;
+      const tm=/ t="(\w+)"/.exec(c[2]);const t=tm?tm[1]:'n';const inner=c[3];let val=null;
+      if(t==='inlineStr'){let s='';const tr=/<t[^>]*>([\s\S]*?)<\/t>/g;let x;while((x=tr.exec(inner)))s+=x[1];val=unesc(s)}
+      else{const vm=/<v>([\s\S]*?)<\/v>/.exec(inner);if(vm){if(t==='s')val=sst[+vm[1]];else if(t==='str')val=unesc(vm[1]);else if(t==='n')val=parseFloat(vm[1])}}
+      if(val===''||val===undefined||(typeof val==='number'&&isNaN(val)))val=null;
+      if(val!==null)v[idx]=val;
+    }
+    if(v[3]==='TOTAL'){totalsStart=m.index;totalsRow=rn;break}
+    if(typeof v[1]==='number')entries.push({v,st});
+  }
+  if(totalsStart<0||headerEnd<0)throw new Error('Could not find the Entries table on the Logbook sheet.');
+  return {entries,headerEnd,totalsStart,totalsRow,rowAttrs,styles};
+}
+async function loadWorkbook(buf,name){
+  if(typeof JSZip==='undefined')throw new Error('The file reader is still loading. Try again in a moment.');
+  const zip=await JSZip.loadAsync(buf);
+  const sheetFile=zip.file('xl/worksheets/sheet1.xml');
+  if(!sheetFile||!zip.file('xl/tables/table1.xml'))throw new Error('This does not look like the Pilot Logbook template.');
+  const sstF=zip.file('xl/sharedStrings.xml');const sst=sstF?parseSst(await sstF.async('string')):[];
+  const xml=await sheetFile.async('string');
+  const p=parseSheet(xml,sst);
+  if(!p.entries.length)throw new Error('No flights found in the Logbook sheet.');
+  S.zip=zip;S.buf=buf;S.fileName=name||'Pilot_Logbook.xlsx';S.sample=false;
+  S.meta={xml,headerEnd:p.headerEnd,totalsStart:p.totalsStart,totalsRow:p.totalsRow,rowAttrs:p.rowAttrs,styles:p.styles};
+  S.entries=p.entries.map((e,i)=>({v:e.v,st:e.st,seq:i}));S.seq=S.entries.length;S.dirty=false;S.loaded=true;S.ver++;
+  return p.entries.length;
+}
+
+/* ---------- xlsx write ---------- */
+async function ensureDtStyle(zip,baseStyle){
+  const f=zip.file('xl/styles.xml');if(!f)return null;let x=await f.async('string');
+  const code='dd\\-mmm\\ hh:mm';const re=n=>n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  let id,m=new RegExp('<numFmt numFmtId="(\\d+)" formatCode="'+re(code)+'"/>').exec(x);
+  if(m)id=m[1];else{
+    const ids=[...x.matchAll(/<numFmt numFmtId="(\d+)"/g)].map(q=>+q[1]);id=String(Math.max(163,...ids)+1);
+    const nf='<numFmt numFmtId="'+id+'" formatCode="'+code+'"/>';
+    if(/<numFmts count="\d+">/.test(x))x=x.replace(/<numFmts count="(\d+)">/,(q,c)=>'<numFmts count="'+(+c+1)+'">').replace('</numFmts>',nf+'</numFmts>');
+    else x=x.replace(/(<styleSheet[^>]*>)/,'$1<numFmts count="1">'+nf+'</numFmts>');}
+  const cx=/<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/.exec(x);if(!cx)return null;
+  const xfs=cx[2].match(/<xf [^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)||[];const base=xfs[+baseStyle];if(!base)return null;
+  const clone=base.replace(/numFmtId="\d+"/,'numFmtId="'+id+'"');let idx=xfs.indexOf(clone);
+  if(idx<0){x=x.replace(cx[0],'<cellXfs count="'+(xfs.length+1)+'">'+cx[2]+clone+'</cellXfs>');idx=xfs.length}
+  zip.file('xl/styles.xml',x);return String(idx);
+}
+function rowXml(rn,e,meta){
+  let o='';
+  for(let c=1;c<=44;c++){
+    const L=colName(c);let sv=e.st[L]!=null?e.st[L]:meta.styles[L];
+    if((c===40||c===41)&&meta.dtStyle&&typeof e.v[c]==='number'&&e.v[c]>=1)sv=meta.dtStyle;
+    const sa=sv!=null?' s="'+sv+'"':'';
+    if(c===42)o+='<c r="'+L+rn+'"'+sa+' t="str"><f>IF(AO'+rn+'="","",MOD(AO'+rn+'-AN'+rn+',1))</f><v></v></c>';
+    else if(c===43)o+='<c r="'+L+rn+'"'+sa+'><f>SUM(I'+rn+':T'+rn+')</f></c>';
+    else if(c===44)o+='<c r="'+L+rn+'"'+sa+' t="str"><f>IF(SUM(AC'+rn+':AG'+rn+')&gt;0,A'+rn+',"")</f><v></v></c>';
+    else{const val=e.v[c];
+      if(val==null||val==='')o+='<c r="'+L+rn+'"'+sa+'/>';
+      else if(typeof val==='string')o+='<c r="'+L+rn+'"'+sa+' t="inlineStr"><is><t xml:space="preserve">'+esc(val)+'</t></is></c>';
+      else o+='<c r="'+L+rn+'"'+sa+'><v>'+val+'</v></c>';}
+  }
+  return '<row r="'+rn+'"'+meta.rowAttrs+'>'+o+'</row>';
+}
+function sorted(){return S.entries.slice().sort((a,b)=>a.v[1]-b.v[1]||a.seq-b.seq)}
+async function buildXlsx(){
+  const m=S.meta;const list=sorted();const N=list.length;
+  m.dtStyle=list.some(e=>typeof e.v[40]==='number'&&e.v[40]>=1)?await ensureDtStyle(S.zip,(m.styles.AN||'104')):null;
+  const oldT=m.totalsRow,newT=5+N;
+  const dataEnd=m.xml.indexOf('</sheetData>');
+  let rows='';list.forEach((e,i)=>rows+=rowXml(5+i,e,m));
+  let tail=m.xml.slice(m.totalsStart,dataEnd).replace(/r="([A-Z]*)(\d+)"/g,(x,c,n)=>+n===oldT?'r="'+c+newT+'"':+n===oldT+1?'r="'+c+(newT+1)+'"':x);
+  let suffix=m.xml.slice(dataEnd).replace(/sqref="AP5:AP\d+"/,'sqref="AP5:AP'+(newT-1)+'"');
+  let prefix=m.xml.slice(0,m.headerEnd).replace(/<dimension ref="A1:([A-Z]+)\d+"\/>/,(x,c)=>'<dimension ref="A1:'+c+(newT+1)+'"/>');
+  const out=prefix+rows+tail+suffix;
+  const zip=S.zip;
+  zip.file('xl/worksheets/sheet1.xml',out);
+  const tf=zip.file('xl/tables/table1.xml');let tx=await tf.async('string');
+  tx=tx.replace(/ref="A4:AR\d+"/g,'ref="A4:AR'+(newT)+'"');zip.file('xl/tables/table1.xml',tx);
+  const wf=zip.file('xl/workbook.xml');let wx=await wf.async('string');
+  if(!/fullCalcOnLoad/.test(wx))wx=/<calcPr /.test(wx)?wx.replace('<calcPr ','<calcPr fullCalcOnLoad="1" '):wx.replace('</workbook>','<calcPr fullCalcOnLoad="1"/></workbook>');
+  zip.file('xl/workbook.xml',wx);
+  const cc=zip.file('xl/calcChain.xml');if(cc){/* stale chain would make Excel repair the file */
+    zip.remove('xl/calcChain.xml');
+    const ct=await zip.file('[Content_Types].xml').async('string');zip.file('[Content_Types].xml',ct.replace(/<Override PartName="\/xl\/calcChain.xml"[^>]*\/>/,''));
+    const rl=await zip.file('xl/_rels/workbook.xml.rels').async('string');zip.file('xl/_rels/workbook.xml.rels',rl.replace(/<Relationship [^>]*calcChain[^>]*\/>/,''));}
+  const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  return blob;
+}
+async function exportFile(){
+  if(!S.zip){toast('Import your logbook first.');return}
+  const name=(S.fileName||'Pilot_Logbook.xlsx').replace(/^.*[\\/]/,'');
+  let blob;
+  try{blob=await buildXlsx()}catch(e){toast('Could not build the file: '+((e&&e.message)||e));return}
+  const file=new File([blob],name,{type:blob.type});
+  let dl=null;try{if(window.claude&&window.claude.use)dl=await window.claude.use('downloads')}catch(e){}
+  try{
+    if(dl)await dl.save({filename:name,data:blob});
+    else if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file]});
+    else{const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),10000)}
+    S.pending=null;S.dirty=false;persist();render();toast('Exported. Open it in Excel to refresh the Dashboard totals.');
+  }catch(e){
+    if(e&&(e.name==='AbortError'||e.code==='declined')){toast('Export cancelled.');return}
+    if(e&&e.name==='NotAllowedError'){S.pending=file;render();toast('File ready. Tap "Save exported file" to finish.');return}
+    toast('Could not save: '+((e&&e.message)||e));
+  }
+}
+async function sharePending(){
+  const file=S.pending;if(!file)return;
+  try{await navigator.share({files:[file]});S.pending=null;S.dirty=false;persist();render();toast('Exported.')}
+  catch(e){if(e&&e.name==='AbortError')toast('Export cancelled.');else toast('Could not save: '+((e&&e.message)||e))}
+}
+
+/* ---------- local persistence (this browser only) ---------- */
+let db=null;
+function idb(){return new Promise((res,rej)=>{try{const r=indexedDB.open('pilot-logbook-editor',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}})}
+async function kvGet(k){try{db=db||await idb();return await new Promise(res=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)})}catch(e){return null}}
+async function kvSet(k,v){try{db=db||await idb();await new Promise(res=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=res;t.onerror=res})}catch(e){}}
+async function kvDel(k){try{db=db||await idb();await new Promise(res=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').delete(k);t.oncomplete=res;t.onerror=res})}catch(e){}}
+let pT;function persist(){if(!S.zip)return;clearTimeout(pT);pT=setTimeout(()=>kvSet('state',{buf:S.buf,name:S.fileName,entries:S.entries,seq:S.seq,dirty:S.dirty,rs:S.rs}),400)}
+async function restore(){
+  const st=await kvGet('state');if(!st||!st.buf)return false;
+  try{await loadWorkbook(st.buf,st.name);S.entries=st.entries;S.seq=st.seq;S.dirty=!!st.dirty;S.rs=st.rs||[];S.ver++;return true}catch(e){return false}
+}
+
+/* ---------- sample ---------- */
+function sampleEntries(){
+  const mk=(d,t,reg,pic,co,fr,to,rem,c)=>({v:Object.assign({1:isoToSerial(d),2:t,3:reg,4:pic,5:co,6:fr,7:to,8:rem},c),st:{},seq:0});
+  const a=[
+   mk('2026-03-02','CL64','C-GXXX','A. Pilot','','CYEG','CYVR','',{16:1.5,22:1.5,27:1,29:1.2,32:1,37:1.5}),
+   mk('2026-03-02','CL64','C-GXXX','A. Pilot','','CYVR','CYEG','',{19:0.4,16:0.9,25:0.4,22:0.9,28:1,37:1.3}),
+   mk('2026-03-09','CL64','C-GYYY','','A. Pilot','CYEG','KPSP','',{17:3.4,23:3.4,27:1,37:3.4}),
+   mk('2026-03-11','SIM','','A. Pilot','','','','Recurrent simulator',{31:4,32:6,28:3}),
+   mk('2026-03-18','BE10','C-GZZZ','A. Pilot','','CYEG','CYYC','',{16:0.8,22:0.8,27:1,36:0.8}),
+  ];a.forEach((e,i)=>e.seq=i);return a;
+}
+function loadSample(){S.ver++;S.entries=sampleEntries();S.seq=S.entries.length;S.sample=true;S.zip=null;S.loaded=true;S.dirty=false;render()}
+
+/* ---------- derived ---------- */
+function typeStats(){
+  const m=new Map();
+  S.entries.forEach(e=>{const t=e.v[2]||'—';let o=m.get(t);if(!o){o={t,n:0,h:0,last:0,prop:0,fan:0};m.set(t,o)}
+    o.n++;o.h+=hoursOf(e)+(+e.v[31]||0);o.last=Math.max(o.last,e.v[1]);if(+e.v[36]>0)o.prop++;if(+e.v[37]>0)o.fan++});
+  return [...m.values()].sort((a,b)=>b.n-a.n);
+}
+function uniq(colIdx,limit){const m=new Map();S.entries.forEach(e=>{const x=e.v[colIdx];if(x)m.set(x,(m.get(x)||0)+1)});return [...m.entries()].sort((a,b)=>b[1]-a[1]).slice(0,limit).map(x=>x[0])}
+function me(){const m=new Map();S.entries.forEach(e=>{[4,5].forEach(c=>{const x=e.v[c];if(x)m.set(x,(m.get(x)||0)+1)})});let best='',n=0;m.forEach((k,x)=>{if(k>n){n=k;best=x}});return best}
+function roleOf(e){return sumC(e,PIC)>0?'PIC':sumC(e,CP)>0?'CO-PILOT':sumC(e,DUAL)>0?'DUAL':(+e.v[31]>0?'SIM':'')}
+
+/* ---------- duty limits: CARs Part VII Division III (700.19-700.72), covering Subparts 703, 704 and 705 ---------- */
+const FDP_ROWS=[[0,4,[9,9,9]],[4,5,[10,9,9]],[5,6,[11,10,9]],[6,7,[12,11,10]],[7,13,[13,12,11]],[13,17,[12.5,11.5,10.5]],[17,22,[12,11,10]],[22,23,[11,10,9]],[23,24,[10,9,9]]];
+function fdpMax(startHour,n,avgH){
+  const row=FDP_ROWS.find(r=>startHour>=r[0]&&startHour<r[1])||FDP_ROWS[0];let band,sec;
+  if(avgH<0.5){sec='700.28(2)';band=n<=11?0:n<=17?1:2}
+  else if(avgH<50/60){sec='700.28(3)';band=n<=7?0:n<=11?1:2}
+  else{sec='700.28(4)';band=n<=4?0:n<=6?1:2}
+  return {max:row[2][band],sec};
+}
+function hm(x){const m=Math.round(x*60);return Math.floor(m/60)+':'+String(m%60).padStart(2,'0')}
+/* 24-hour entry: "0830", "830" or "08:30". Returns minutes after midnight, or null. */
+function parseT(str){if(!str)return null;const d=String(str).replace(/[^0-9]/g,'');if(d.length<3||d.length>4)return null;const h=+d.slice(0,d.length-2),m=+d.slice(-2);return(h<24&&m<60)?h*60+m:null}
+function fmtT(min){return String(Math.floor(min/60)).padStart(2,'0')+':'+String(min%60).padStart(2,'0')}
+/* A stored duty value is an Excel serial: whole part = date, fraction = time. Older time-only values (under 1) are still read. */
+function splitDT(v){if(typeof v!=='number')return null;const tm=Math.round(v*1440);return {day:Math.floor(tm/1440),min:tm%1440,hasDate:v>=1}}
+const AUG={a1c3:['+1 pilot, class 3 rest facility',14],a1c12:['+1 pilot, class 1 or 2 rest facility',15],a2c3:['+2 pilots, class 3 rest facility',15.25],a2c2:['+2 pilots, class 2 rest facility',16.5],a2c1:['+2 pilots, class 1 rest facility',18],p604s:['604.101 · seat provided, up to 12 h flight deck duty',17],p604b:['604.101 · bunk provided, up to 14 h flight deck duty',20]};
+const augTag=k=>'[Augmented crew '+AUG[k][0]+']';
+function augOf(rem){if(!rem)return '';for(const k in AUG)if(rem.includes(augTag(k)))return k;return ''}
+function stripAug(rem){let r=rem||'';for(const k in AUG)r=r.split(augTag(k)).join('');return r.replace(/\s{2,}/g,' ').trim()}
+/* ---------- extra duty settings kept in the Remarks text as one tag: [Duty: end=home; tz=5; away=72; uoc=1.5; vfr; split=...] ---------- */
+const DX_RE=/\[Duty:([^\]]*)\]/;
+function parseDx(rem){const m=DX_RE.exec(rem||'');const o={};if(!m)return o;
+  m[1].split(';').forEach(t=>{t=t.trim();if(!t)return;const i=t.indexOf('=');if(i<0)o[t]=true;else o[t.slice(0,i).trim()]=t.slice(i+1).trim()});
+  ['tz','away','uoc'].forEach(k=>{if(o[k]!==undefined)o[k]=parseFloat(o[k])||0});return o}
+function dxTag(o){const p=[];if(o.end)p.push('end='+o.end);if(o.tz)p.push('tz='+o.tz);if(o.away)p.push('away='+o.away);if(o.uoc)p.push('uoc='+o.uoc);if(o.vfr)p.push('vfr');if(o.reg)p.push('reg='+o.reg);if(o.split)p.push('split='+o.split);return p.length?'[Duty: '+p.join('; ')+']':''}
+function stripDx(rem){return (rem||'').replace(DX_RE,'').replace(/\s{2,}/g,' ').trim()}
+const CFG={opt:1,lead:90,trail:15,reg:'704',rest:10};try{const g=localStorage.getItem('dutyReg');if(g==='604'||g==='704'||g==='705')CFG.reg=g;const rr=parseFloat(localStorage.getItem('dutyRest604'));if(rr>=4&&rr<=24)CFG.rest=rr;if(localStorage.getItem('dutyOpt')==='2')CFG.opt=2;const l=parseInt(localStorage.getItem('dutyLead')),t=parseInt(localStorage.getItem('dutyTrail'));if(l>=0&&l<=600)CFG.lead=l;if(t>=0&&t<=600)CFG.trail=t}catch(e){}
+
+function dutyPeriods(list){
+  const anchors=[],flights=[];
+  list.forEach(e=>{const on=e.v[40],off=e.v[41];
+    if(typeof on==='number'&&typeof off==='number'){
+      const a=splitDT(on),b=splitDT(off);const start=(a.hasDate?a.day:e.v[1])*24+a.min/60;
+      let end=b.hasDate?b.day*24+b.min/60:Math.floor(start/24)*24+b.min/60;if(!b.hasDate&&end<=start)end+=24;
+      const len=end-start;anchors.push({e,start,end,len,sd:Math.floor(start/24),ed:Math.floor(end/24),legs:[],dx:parseDx(e.v[8])})}
+    else if(e.v[2]!=='SIM'&&hoursOf(e)>0)flights.push(e)});
+  anchors.sort((a,b)=>a.start-b.start);
+  flights.forEach(e=>{let best=null;anchors.forEach(a=>{if(e.v[1]>=a.sd&&e.v[1]<=a.ed&&(!best||a.start>best.start))best=a});if(best)best.legs.push(e)});
+  anchors.forEach(a=>{if(a.e.v[2]!=='SIM'&&hoursOf(a.e)>0)a.legs.unshift(a.e)});
+  return anchors;
+}
+/* Local night's rest: at least 9 h free of duty between 22:30 and 09:30 (AC 700-047). Window k runs from 22:30 the evening before day k to 09:30 on day k. */
+const nightOK=(gs,ge,k)=>Math.min(ge,24*k+9.5)-Math.max(gs,24*k-1.5)>=9-1e-9;
+function nightsIn(gs,ge){let n=0;for(let k=Math.floor((gs-9.5)/24);k<=Math.ceil(ge/24)+1;k++)if(nightOK(gs,ge,k))n++;return n}
+function wocl(a){for(let d=Math.floor(a.start/24);d<=Math.floor(a.end/24);d++)if(a.start<d*24+6&&a.end>d*24+2)return true;return false}
+/* early duty begins 02:00-06:59, late duty ends 00:00-01:59, night duty begins 13:00-01:59 and ends after 01:59 (AC 700-047) */
+function dutyClass(a){const sh=((a.start%24)+24)%24,eh=((a.end%24)+24)%24;const c={early:sh>=2&&sh<7,late:eh<2&&a.len>0,night:false};
+  if(sh>=13||sh<2){const b=(Math.floor((a.start-2)/24)+1)*24+2;c.night=a.end>b}return c}
+const REGS={'604':'CAR 604 · Private operator','704':'CAR 704 · Commuter','705':'CAR 705 · Airline'};
+const regOf=a=>a.dx.reg||CFG.reg;
+const is7=r=>r!=='604';
+function fdpCalc(a,an,i){
+  const n=a.legs.length,fh=a.legs.reduce((t,e)=>t+hoursOf(e),0),avg=n?fh/n:1,sh=((a.start%24)+24)%24;
+  const reg=regOf(a),r7=is7(reg);let ak=augOf(a.e.v[8]),note='';
+  if(ak&&(ak.indexOf('p604')===0)===r7){note='The augmented crew choice belongs to a different regulation than '+REGS[reg]+' and is ignored';ak=''}
+  let base,sec,desc;
+  if(!r7){
+    if(ak){base=AUG[ak][1];sec='604.101';desc='augmented crew, '+AUG[ak][0]}
+    else{let prev=0;for(let j=0;j<i;j++)if(an[j].start>a.start-30*24)prev+=an[j].len;
+      const rest=i>0?a.start-an[i-1].end:1e9;
+      if(prev<=70+1e-9||rest>=24-1e-9){base=15;desc='15 h applies: '+(prev<=70+1e-9?'FDP in the last 30 days is '+hm(prev)+' h, 70 h or less':'rest before was '+hm(rest)+' h')}
+      else{base=14;desc='14 h applies: FDP in the last 30 days is '+hm(prev)+' h and rest before was under 24 h'}
+      sec='604.99(1)'}}
+  else if(ak){base=AUG[ak][1];sec='700.60(1)';desc='augmented crew '+AUG[ak][0]}
+  else if(a.dx.vfr){base=fdpMax(sh,1,1).max;sec='700.28(9)';desc='day VFR, starts '+hm(sh)}
+  else{const m=fdpMax(sh,n,avg);base=m.max;sec=m.sec;desc='starts '+hm(sh)+', '+n+' flight'+(n>1?'s':'')+', average '+Math.round(avg*60)+' min'}
+  let ext=0;
+  if(a.dx.split){const q=String(a.dx.split).split('/').map(x=>{const t=x.split('T');const m=parseT(t[1]);return t[0]&&m!=null?isoToSerial(t[0])*24+m/60:null});
+    if(q.length===2&&q[0]!=null&&q[1]!=null&&q[1]>q[0]){const bm=Math.round((q[1]-q[0])*60);
+      if(q[0]<a.start-1e-9||q[1]>a.end+1e-9)note='The split-duty break is not inside the duty period. Check the dates and times';
+      else if(!r7){if(bm<240)note='Split-duty break is '+bm+' min. It needs at least 4 consecutive hours in suitable accommodation (CAR 604.100)';else ext=Math.min(4,bm/120)}
+      else if(bm<60)note='Split-duty break is '+bm+' min. It needs at least 60 min in suitable accommodation (CAR 700.50)';
+      else{let w=0;for(let d=Math.floor(q[0]/24);d<=Math.floor(q[1]/24);d++)w+=Math.max(0,Math.min(q[1],d*24+6)-Math.max(q[0],d*24))*60;
+        w=Math.round(w);const dm=bm-w;const ded=Math.min(45,w);ext=((w-ded)+Math.max(0,dm-(45-ded))*0.5)/60}}
+    else note='The split-duty break times are not valid'}
+  return {base,sec,desc,ext,note,reg,r7,uocMax:!r7?3:(ak?(n===1?3:2):2),uocSec:!r7?'604.102':'700.63',uoc:a.dx.uoc||0,n};
+}
+function checkAll(list,from,rs){
+  rs=rs||[];
+  const flags=[];const add=(sev,code,date,seqs,msg)=>flags.push({sev,code,date,seqs,msg});
+  const an=dutyPeriods(list);
+  const fc=new Map();an.forEach((a,i)=>fc.set(a,fdpCalc(a,an,i)));
+  const dayReg=new Map();an.forEach(a=>dayReg.set(a.sd,regOf(a)));
+  const regDay=d=>dayReg.get(d)||CFG.reg;
+  const byDay=new Map(),seqDay=new Map();
+  list.forEach(e=>{if(e.v[2]==='SIM')return;const h=hoursOf(e);if(!h)return;const d=e.v[1];byDay.set(d,(byDay.get(d)||0)+h);if(!seqDay.has(d))seqDay.set(d,[]);seqDay.get(d).push(e.seq)});
+  const days=[...byDay.keys()].sort((a,b)=>a-b);
+  [[28,112,'FT28','700.27(1)(a)',1],[90,300,'FT90','700.27(1)(b)',1],[365,1000,'FT365','700.27(1)(c)',1],[30,120,'FT30','604.98(1)(c)',0],[90,300,'FT90','604.98(1)(b)',0],[365,1200,'FT365','604.98(1)(a)',0]].forEach(([W,lim,code,sec,r7])=>{
+    let lo=0,sum=0;
+    for(let i=0;i<days.length;i++){const d=days[i];sum+=byDay.get(d);while(days[lo]<=d-W){sum-=byDay.get(days[lo]);lo++}
+      if(d>=from&&sum>lim+1e-6&&is7(regDay(d))===!!r7)add('over',code,d,seqDay.get(d),'Flight time '+f1(sum)+' h in '+W+' days, over the '+lim+' h limit (CAR '+sec+')')}
+  });
+  /* flight duty period */
+  an.forEach(a=>{if(a.sd<from)return;const f=fc.get(a);const n=a.legs.length;
+    if(a.len<=0){add('check','FDP',a.sd,[a.e.seq],'Duty off is not after duty on. Check the dates and times');return}
+    if(a.len>=24)add('check','FDP',a.sd,[a.e.seq],'Duty period of '+hm(a.len)+' h. The sheet\'s Total Duty column shows only the time beyond whole days');
+    if(f.note)add('check','SPLIT',a.sd,[a.e.seq],f.note);
+    if(!n)return;
+    const normal=f.base+f.ext,total=normal+f.uoc;
+    if(f.uoc>f.uocMax+1e-9)add('over','UOC',a.sd,[a.e.seq],'Unforeseen-circumstances extension of '+hm(f.uoc)+' h is over the '+hm(f.uocMax)+' h the pilot-in-command may use (CAR '+f.uocSec+')');
+    if(f.uoc>0&&a.len<=normal+1e-9)add('check','UOC',a.sd,[a.e.seq],'An extension is recorded but the duty is within its normal maximum of '+hm(normal)+' h. It only applies when the maximum would be exceeded (CAR '+f.uocSec+')');
+    if(Math.round(a.len*60)>Math.round(total*60)){
+      const hint=(f.uoc===0&&a.len<=normal+f.uocMax+1e-9)?'. If the pilot-in-command extended it for unforeseen operational circumstances, record that under More duty rules':'';
+      add('over','FDP',a.sd,[a.e.seq],'Flight duty period '+hm(a.len)+' h is over the '+hm(total)+' h limit ('+f.desc+(f.ext?'; split-duty extension '+hm(f.ext)+' h':'')+(f.uoc?'; unforeseen-circumstances extension '+hm(f.uoc)+' h':'')+'; CAR '+f.sec+')'+hint)}
+    else if(f.uoc>0&&a.len>normal+1e-9)add('check','UOC',a.sd,[a.e.seq],'Extended '+hm(a.len-normal)+' h past the normal maximum for unforeseen operational circumstances. The following rest must be at least that much longer (CAR '+f.uocSec+')')});
+  /* 700.63 expectation: exceedances within 10% of flight duty periods in 90 days (Subparts 704 and 705) */
+  an.forEach(a=>{if(a.sd<from)return;const f=fc.get(a);if(!f.r7||a.len<=f.base+f.ext+1e-9)return;
+    const w=an.filter(b=>b.start<=a.start&&b.start>a.start-90*24&&b.legs.length&&is7(regOf(b)));const x=w.filter(b=>{const g=fc.get(b);return b.len>g.base+g.ext+1e-9}).length;
+    if(w.length>=5&&x/w.length>0.1)add('check','UOC10',a.sd,[a.e.seq],x+' of '+w.length+' flight duty periods in the last 90 days went past their maximum. Operators are expected to keep this to 10% or less')});
+  /* 700.51 consecutive duty periods touching 02:00-05:59 (704 and 705 duty only) */
+  let run=0,prev=null;
+  an.forEach(a=>{
+    if(!is7(regOf(a))){run=0;prev=a;return}
+    if(prev&&nightsIn(prev.end,a.start)>=1)run=0;
+    run=wocl(a)?run+1:0;
+    if(run>3&&a.sd>=from)add(run>5?'over':'check','WOCL',a.sd,[a.e.seq],'Duty period '+run+' in a row that touches 02:00 to 05:59. More than three needs a local night\'s rest after the third. Up to five is allowed only with a 3 h rest in suitable accommodation in each and 56 h free from duty after (CAR 700.51)');
+    prev=a});
+  /* rest */
+  for(let i=1;i<an.length;i++){const p=an[i-1],c=an[i];if(c.sd<from)continue;const gap=c.start-p.end;
+    if(gap<0){add('check','REST',c.sd,[c.e.seq,p.e.seq],'This duty period overlaps the one before it. Check the times');continue}
+    const pf=fc.get(p);
+    if(!is7(regOf(c))){
+      const need=CFG.rest+pf.ext+pf.uoc;
+      if(Math.round(gap*60)<Math.round(need*60))add('over','REST',c.sd,[c.e.seq],'Rest before this duty is '+hm(gap)+' h, under the '+hm(need)+' h set for CAR 604 ('+hm(CFG.rest)+' h minimum'+(pf.ext?' plus the '+hm(pf.ext)+' h split-duty extension (604.100)':'')+(pf.uoc?' plus the '+hm(pf.uoc)+' h extension (604.102)':'')+'). The regulation text I could read does not give the minimum, so check it in Settings');
+      continue}
+    if(!is7(regOf(p)))continue;
+    const tz=p.dx.tz||0,away=p.dx.end==='away',home=p.dx.end==='home',awayH=p.dx.away||0;
+    let need=10,why='CAR 700.40',soft=away?0:12,nights=0;
+    if(away&&tz>4){need=14;why='CAR 700.42(1): more than 4 h time zone difference'}
+    else if(away&&tz>=4){need=11;why='CAR 700.42(1): 4 h time zone difference'}
+    if(home){
+      if(tz>10){nights=awayH>60?3:2;why='CAR 700.42(2): more than 10 h time zone difference'}
+      else if(tz>4){nights=(awayH>60||wocl(p))?2:1;why='CAR 700.42(2): more than 4 h time zone difference'}
+      else if(tz>=4&&awayH>36){need=13;why='CAR 700.42(2): 4 h time zone difference and over 36 h away'}}
+    const un=p.dx.uoc||0;if(un>0){need+=un;if(soft)soft+=un;why+=' plus '+hm(un)+' h for the extension (CAR 700.63)'}
+    if(p.len-(pf.base+pf.ext)>=1-1e-9){const nl=Math.max(need,p.len);if(nl>need){need=nl;why='the length of the extended duty (CAR 700.40)'}}
+    if(Math.round(gap*60)<Math.round(need*60))add('over','REST',c.sd,[c.e.seq],'Rest before this duty is '+hm(gap)+' h, under the '+hm(need)+' h needed ('+why+')');
+    else if(soft&&Math.round(gap*60)<Math.round(soft*60))add('check','REST',c.sd,[c.e.seq],'Rest before this duty is '+hm(gap)+' h. '+hm(soft)+' h applies at home base unless suitable accommodation is provided (CAR 700.40)');
+    if(nights&&nightsIn(p.end,c.start)<nights)add('over','REST',c.sd,[c.e.seq],'Returning to home base after a '+tz+' h time zone change needs '+nights+' local night'+(nights>1?'s':'')+' of rest. This gap has '+nightsIn(p.end,c.start)+' (CAR 700.42(2))');
+    const pc=dutyClass(p),cc=dutyClass(c);
+    if(((pc.late||pc.night)&&cc.early||pc.early&&(cc.late||cc.night))&&!((p.dx.tz||0)>4||(c.dx.tz||0)>4)&&nightsIn(p.end,c.start)<1)
+      add('over','DISRUPT',c.sd,[c.e.seq],'Moving from '+(pc.early?'early':pc.night?'night':'late')+' duty to '+(cc.early?'early':cc.night?'night':'late')+' duty needs one local night\'s rest (9 h between 22:30 and 09:30) in between. This gap has none (CAR 700.41)')}
+  /* hours of work, 704 and 705 only (700.29) */
+  const items=an.filter(a=>is7(regOf(a))).map(a=>({start:a.start,len:a.len,w:1,e:a.e,sd:a.sd}));
+  rs.filter(r=>is7(r.g||CFG.reg)).forEach(r=>items.push({start:r.s,len:r.e-r.s,w:r.t==='reserve'?0.33:1,e:null,sd:Math.floor(r.s/24)}));
+  items.sort((a,b)=>a.start-b.start);
+  const lim7=CFG.opt===2?70:60;
+  if(items.length)[[7,lim7,'HW7','700.29(1)('+(CFG.opt===2?'d':'c')+')'],[28,192,'HW28','700.29(1)(b)'],[365,2200,'HW365','700.29(1)(a)']].forEach(([W,lim,code,sec])=>{
+    let lo=0,sum=0;
+    for(let i=0;i<items.length;i++){const a=items[i];sum+=a.len*a.w;while(items[lo].start<=a.start-W*24){sum-=items[lo].len*items[lo].w;lo++}
+      if(a.sd>=from&&a.e&&sum>lim+1e-6)add('over',code,a.sd,[a.e.seq],'Hours of work recorded '+f1(sum)+' h in '+W+' days, over the '+lim+' h limit (CAR '+sec+')'+(W===7&&CFG.opt===1?'. Up to 70 h is allowed only under 700.29(1)(d)':''))}
+  });
+  if(CFG.opt===2)an.forEach((a,i)=>{if(a.sd<from||!is7(regOf(a)))return;const cl=dutyClass(a);
+    if(cl.early||cl.late||cl.night||a.len>12+1e-9)add('check','HW7',a.sd,[a.e.seq],'The 70 h in 7 days option allows no early, late or night duty and no flight duty period over 12 h (CAR 700.29(1)(d)). Check this duty is not in a 70 h week');
+    let s=0;for(let j=0;j<=i;j++)if(an[j].start>a.start-48)s+=an[j].len;if(s>24+1e-9)add('check','HW7',a.sd,[a.e.seq],'The 70 h in 7 days option allows no more than 24 h of duty in any 48 h. This is '+hm(s)+' h (CAR 700.29(1)(d))')});
+  /* days free from duty: 700.29(1)(c) or (d) for 704 and 705, 604.104 for 604. Days with flights but no recorded duty times count as busy from 09:30 to 22:30. */
+  const iv=[];an.forEach(a=>iv.push([a.start,a.end,a.e]));
+  const cov=new Set();an.forEach(a=>{for(let d=a.sd;d<=a.ed;d++)cov.add(d)});
+  list.forEach(e=>{const d=e.v[1];if(!d||cov.has(d))return;if(e.v[2]==='SIM'||hoursOf(e)>0){cov.add(d);iv.push([d*24+9.5,d*24+22.5,e])}});
+  rs.forEach(r=>iv.push([r.s,r.e,null]));
+  iv.sort((a,b)=>a[0]-b[0]);const mg=[];iv.forEach(x=>{const l=mg[mg.length-1];if(l&&x[0]<=l[1]){if(x[1]>l[1]){l[1]=x[1];if(x[2])l[2]=x[2]}}else mg.push([x[0],x[1],x[2]])});
+  if(mg.length>1){const c0=mg[0][0],c1=mg[mg.length-1][1];
+    const spans=[],blocks=[],gaps=[],s36=[];
+    for(let i=0;i+1<mg.length;i++){const gs=mg[i][1],ge=mg[i+1][0];if(ge-gs<9)continue;gaps.push([gs,ge]);
+      if(ge-gs>=36-1e-9)s36.push({start:ge-36,end:gs+36});
+      for(let k=Math.floor((gs-9.5)/24);k<=Math.ceil(ge/24)+1;k++)if(nightOK(gs,ge,k)&&nightOK(gs,ge,k+1))spans.push({start:Math.max(gs,24*k-1.5),end:Math.min(ge,24*(k+1)+9.5)});
+      if(ge-gs>=120-1e-9&&nightsIn(gs,ge)>=5)blocks.push({start:gs,end:ge})}
+    const lastEntry=d=>{let r=null;for(const e of list){if(e.v[1]<=d)r=e;else break}return r};
+    const scan=(arr,count,span,code,accept,msg)=>{
+      if(c1-c0<span)return;const L=[{start:c0,end:c0}].concat(arr.slice().sort((a,b)=>a.start-b.start),[{start:c1,end:c1}]);
+      for(let j=0;j+count<L.length;j++){const a=L[j],b=L[j+count];if(b.end-a.start>span+1e-9){const d=Math.floor(b.end/24);if(d<from||!accept(d,b))continue;const e=lastEntry(d);add('over',code,d,e?[e.seq]:[],msg(a,b))}}};
+    const has3=(w0,w1)=>gaps.some(g=>{const s0=Math.ceil(Math.max(g[0],w0)/24)*24,e0=Math.floor(Math.min(g[1],w1)/24)*24;return e0-s0>=72-1e-9});
+    const a7=(d)=>is7(regDay(d));
+    if(CFG.opt===1){
+      scan(spans,1,168,'DAYS',(d)=>a7(d),(a,b)=>'No single day free from duty in a 168 h stretch ending '+serialToISO(Math.floor(b.end/24))+'. One is needed in any 168 consecutive hours (CAR 700.29(1)(c))');
+      scan(spans,4,672,'DAYS',(d)=>a7(d),(a,b)=>'Fewer than 4 single days free from duty in a 672 h stretch ending '+serialToISO(Math.floor(b.end/24))+' (CAR 700.29(1)(c))')}
+    else scan(blocks,1,504,'DAYS',(d)=>a7(d),(a,b)=>'No 120 h free from duty (including 5 local nights\' rest) in a 504 h stretch ending '+serialToISO(Math.floor(b.end/24))+' (CAR 700.29(1)(d))');
+    scan(s36,1,168,'DAYS',(d,b)=>!a7(d)&&b.end-408>=c0&&!has3(b.end-408,b.end),(a,b)=>'No 36 consecutive hours free from duty in the 7 days ending '+serialToISO(Math.floor(b.end/24))+', and no 3 consecutive calendar days free in the 17 days ending then (CAR 604.104)')}
+  /* positioning: 700.43 (704 and 705) and 604.105 (604). Positioning is not a flight for the 700.28 table. */
+  rs.filter(r=>r.t==='positioning').sort((a,b)=>a.s-b.s).forEach(r=>{
+    const g=r.g||CFG.reg,r7=is7(g),d=Math.floor(r.s/24);if(d<from)return;
+    const pa=an.filter(a=>a.legs.length&&r.s>=a.end-1e-9&&r.s-a.end<=1+1e-9).pop();
+    const na=an.find(a=>a.legs.length&&a.start>=r.e-1e-9&&a.start-r.e<=1+1e-9);
+    const next=an.find(a=>a.start>=r.e-1e-9);const prev=an.filter(a=>a.end<=r.s+1e-9).pop();
+    const dur=hm(r.e-r.s);
+    if(pa){
+      const f=fc.get(pa),how=r.e-pa.start,max=f.base+f.ext+f.uoc,over=how-max,seq=next?[next.e.seq]:[pa.e.seq];
+      if(over>1e-9){
+        if(r7){
+          const std=pa.dx.end==='home'?12:10;const need=Math.max(over<=3+1e-9?how:how+over,std);
+          if(over>7+1e-9)add('over','POS',d,[pa.e.seq],'Flight duty of '+hm(pa.len)+' h plus '+dur+' h of positioning is '+hm(over)+' h over the '+hm(max)+' h maximum. It cannot go more than 7 h over (CAR 700.43(3))');
+          else if(over>3+1e-9)add('check','POS',d,[pa.e.seq],'Flight duty plus positioning is '+hm(over)+' h over the maximum. More than 3 h over needs the crew member\'s agreement (CAR 700.43(3))');
+          if(next&&Math.round((next.start-r.e)*60)<Math.round(need*60))add('over','POS',next.sd,seq,'Rest after flight duty plus positioning is '+hm(next.start-r.e)+' h. With '+hm(over)+' h over the maximum it needs '+hm(need)+' h ('+(over<=3+1e-9?'the hours of work':'the hours of work plus the excess')+', CAR 700.43(1))')}
+        else{
+          const need=CFG.rest+f.ext+f.uoc+over/2;
+          if(next&&Math.round((next.start-r.e)*60)<Math.round(need*60))add('over','POS',next.sd,seq,'Rest after flight duty plus positioning is '+hm(next.start-r.e)+' h. With '+hm(over)+' h over the '+hm(max)+' h limit it needs '+hm(need)+' h: the '+hm(CFG.rest)+' h minimum plus half the excess (CAR 604.105)')}}
+      else if(next&&Math.round((next.start-r.e)*60)<Math.round((pa.dx.end==='home'?12:10)*60)&&r7)
+        add('check','POS',next.sd,seq,'Only '+hm(next.start-r.e)+' h between the end of positioning and the next duty. Rest counts from the end of positioning (CAR 700.43(2))')}
+    else if(na&&r7){const f=fc.get(na),how=na.end-r.s,max=f.base+f.ext+f.uoc;
+      if(how>max+1e-9)add('check','POS',d,[na.e.seq],'Positioning before flying is counted here as part of the flight duty period, which makes it '+hm(how)+' h against a '+hm(max)+' h maximum. The regulation text I could read does not cover positioning before a flight, so confirm with your operator')}
+    else if(r7){
+      if(prev&&r.s-prev.end<10-1e-9)add('over','POS',d,[prev.e.seq],'Positioning that is not followed by a flight counts as a flight duty period, and it starts only '+hm(r.s-prev.end)+' h after the last duty. At least 10 h of rest is needed (CAR 700.43(4), 700.40)');
+      if(next&&next.start-r.e<10-1e-9)add('over','POS',next.sd,[next.e.seq],'Positioning that is not followed by a flight counts as a flight duty period, so only '+hm(next.start-r.e)+' h of rest before the next duty is under the 10 h needed (CAR 700.43(4), 700.40)')}
+  });
+  /* reserve availability periods, 700.70 (704 and 705) */
+  const res=rs.filter(r=>r.t==='reserve'&&is7(r.g||CFG.reg)).sort((a,b)=>a.s-b.s);
+  res.forEach((r,i)=>{const d=Math.floor(r.s/24);if(d<from)return;const len=r.e-r.s,sh=((r.s%24)+24)%24;
+    if(len>14+1e-9)add('over','RAP',d,[],'Reserve availability period of '+hm(len)+' h on '+serialToISO(d)+' is over the 14 h maximum (CAR 700.70)');
+    const lim=sh>=2&&sh<18?18:sh>=18&&sh<19?17:sh>=19&&sh<21?16:sh>=21&&sh<23?15:14;
+    an.filter(a=>a.start>=r.s&&a.start<=r.e).forEach(a=>{const rdp=a.end-r.s;if(rdp>lim+1e-9)add('over','RDP',d,[a.e.seq],'Reserve duty period of '+hm(rdp)+' h (start of the reserve period to the end of the flight duty) is over the '+lim+' h limit for a reserve period starting at '+hm(sh)+'. It is allowed only with 24 h notice given outside 22:30 to 07:30 and no duties in between. Augmented-crew limits are not applied (CAR 700.70)')});
+    if(i>0&&r.s-res[i-1].e<10-1e-9&&r.s>=res[i-1].e)add('over','RAP',d,[],'Only '+hm(r.s-res[i-1].e)+' h between reserve availability periods on '+serialToISO(d)+'. At least 10 h is needed (CAR 700.70)')});
+  return flags.sort((a,b)=>b.date-a.date);
+}
+function refreshFlags(){
+  S.flags=checkAll(sorted(),S.from,S.rs);S.flagMap=new Map();
+  S.flags.forEach(f=>f.seqs.forEach(q=>{const a=S.flagMap.get(q)||[];if(!a.some(x=>x.code===f.code))a.push(f);S.flagMap.set(q,a)}));S.fv=S.ver;
+}
+function rolling(asOf){
+  const r7=is7(CFG.reg);
+  const ft=W=>S.entries.reduce((a,e)=>(e.v[2]!=='SIM'&&e.v[1]>asOf-W&&e.v[1]<=asOf)?a+hoursOf(e):a,0);
+  const an=dutyPeriods(sorted());const rsd=S.rs.filter(r=>is7(r.g||CFG.reg));
+  const hw=W=>an.reduce((a,p)=>(is7(regOf(p))&&p.sd>asOf-W&&p.sd<=asOf)?a+p.len:a,0)+rsd.reduce((a,r)=>{const d=Math.floor(r.s/24);return(d>asOf-W&&d<=asOf)?a+(r.e-r.s)*(r.t==='reserve'?0.33:1):a},0);
+  return {ft:(r7?[[28,112],[90,300],[365,1000]]:[[30,120],[90,300],[365,1200]]).map(([W,l])=>({W,l,v:ft(W)})),hw:r7?[[7,CFG.opt===2?70:60],[28,192],[365,2200]].map(([W,l])=>({W,l,v:hw(W)})):[]};
+}
+
+/* ---------- views ---------- */
+function filtered(){
+  const q=S.q.trim().toLowerCase();
+  return S.entries.filter(e=>{
+    if(S.ftype&&(e.v[2]||'')!==S.ftype)return false;
+    if(S.fyear&&serialToISO(e.v[1]).slice(0,4)!==S.fyear)return false;
+    if(q){const hay=[e.v[2],e.v[3],e.v[4],e.v[5],e.v[6],e.v[7],serialToISO(e.v[1])].join(' ').toLowerCase();if(!q.split(/\s+/).every(w=>hay.includes(w)))return false}
+    return true}).sort((a,b)=>b.v[1]-a.v[1]||b.seq-a.seq);
+}
+function renderStatus(){
+  const tot=S.entries.reduce((a,e)=>a+hoursOf(e),0);
+  $('#status').innerHTML=S.loaded?('<span class="num">'+S.entries.length.toLocaleString()+'</span> flights · <span class="num">'+f1(tot)+'</span> h'+(S.dirty?' · <span class="chip warn">Not exported</span>':'')):'';
+}
+function fillFilters(){
+  const ts=typeStats().map(x=>x.t).filter(t=>t!=='—');
+  const yrs=[...new Set(S.entries.map(e=>serialToISO(e.v[1]).slice(0,4)))].sort().reverse();
+  const ft=$('#ftype'),fy=$('#fyear');
+  ft.innerHTML='<option value="">All types</option>'+ts.map(t=>'<option>'+esc(t)+'</option>').join('');
+  fy.innerHTML='<option value="">All years</option>'+yrs.map(y=>'<option>'+y+'</option>').join('');
+  ft.value=S.ftype;fy.value=S.fyear;
+}
+function viewLog(){
+  const list=filtered();const show=list.slice(0,S.shown);const ME=me();
+  let h='';
+  if(S.sample)h+='<div class="banner">Sample entries, not your data. Open the File tab to import your Pilot_Logbook.xlsx.</div>';
+  if(!list.length)h+='<div class="empty">No flights match.</div>';
+  else{
+    h+='<ul class="list">'+show.map(e=>{
+      const i=S.entries.indexOf(e);const d=serialToISO(e.v[1]);const hrs=hoursOf(e)||(+e.v[31]||0);
+      const route=e.v[6]||e.v[7]?(esc(e.v[6]||'')+' → '+esc(e.v[7]||'')):(e.v[2]==='SIM'?'Simulator':'—');
+      const who=[e.v[2],e.v[3],e.v[4]&&e.v[4]!==ME?e.v[4]:'',e.v[5]&&e.v[5]!==ME?e.v[5]:''].filter(Boolean).join(' · ');
+      return '<li><button class="row" data-i="'+i+'"><span class="d"><b>'+d.slice(0,4)+'</b>'+d.slice(5)+'</span>'
+        +'<span><div class="r">'+route+'</div><div class="s">'+(S.flagMap.get(e.seq)||[]).map(f=>'<span class="chip'+(f.sev==='over'?' warn':'')+' sm">'+f.code+'</span>').join('')+esc(who||(e.v[8]||''))+'</div></span>'
+        +'<span class="h">'+(hrs?f1(hrs):'–')+'<small>'+roleOf(e)+'</small></span></button></li>'}).join('')+'</ul>';
+    if(list.length>show.length)h+='<div class="more"><button class="btn" id="more">Show more ('+(list.length-show.length).toLocaleString()+' older)</button></div>';
+  }
+  return h;
+}
+function viewTotals(){
+  if(!S.loaded)return '<div class="empty">Import your logbook to see totals.</div>';
+  const E=S.entries;const t={tot:0,pic:0,cp:0,dual:0,night:0,imc:0,sim:0,la:0,ln:0};
+  E.forEach(e=>{t.tot+=hoursOf(e);t.pic+=sumC(e,PIC);t.cp+=sumC(e,CP);t.dual+=sumC(e,DUAL);t.night+=sumC(e,NIGHT);t.imc+=+e.v[29]||0;t.sim+=+e.v[31]||0;t.la+=+e.v[27]||0;t.ln+=+e.v[28]||0});
+  const now=Math.floor(Date.now()/86400000)+25569;const rec=(days)=>{let h=0,d=0,n=0;E.forEach(e=>{if(e.v[1]>now-days&&e.v[1]<=now){h+=hoursOf(e);d+=+e.v[27]||0;n+=+e.v[28]||0}});return {h,d,n}};
+  const r90=rec(90),r30=rec(30);
+  const tile=(k,v)=>'<div class="tile"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>';
+  let h='<div class="tiles">'+tile('Total time',f1(t.tot))+tile('PIC',f1(t.pic))+tile('Co-pilot',f1(t.cp))+tile('Dual',f1(t.dual))+tile('Night',f1(t.night))+tile('Actual IMC',f1(t.imc))+tile('Simulator',f1(t.sim))+tile('Landings',(t.la+t.ln).toLocaleString())+'</div>';
+  h+='<h2>Recent</h2><div class="tablewrap"><table><tr><th>Period</th><th>Hours</th><th>Day ldg</th><th>Night ldg</th></tr>'
+    +'<tr><td>Last 30 days</td><td class="mono">'+f1(r30.h)+'</td><td class="mono">'+r30.d+'</td><td class="mono">'+r30.n+'</td></tr>'
+    +'<tr><td>Last 90 days</td><td class="mono">'+f1(r90.h)+'</td><td class="mono">'+r90.d+'</td><td class="mono">'+r90.n+'</td></tr></table></div>';
+  const ts=typeStats();
+  h+='<h2>By aircraft type</h2><div class="tablewrap"><table><tr><th>Type</th><th>Flights</th><th>Hours</th><th>Last flown</th></tr>'
+   +ts.map(o=>'<tr><td>'+esc(o.t)+'</td><td class="mono">'+o.n+'</td><td class="mono">'+f1(o.h)+'</td><td class="mono">'+(o.last?serialToISO(o.last):'')+'</td></tr>').join('')+'</table></div>';
+  const by={};E.forEach(e=>{const y=serialToISO(e.v[1]).slice(0,4);by[y]=(by[y]||0)+hoursOf(e)});
+  const ys=Object.keys(by).sort().reverse();const mx=Math.max(...ys.map(y=>by[y]),1);
+  h+='<h2>Hours by year</h2><div class="bars">'+ys.map(y=>'<div class="bar"><span class="mono">'+y+'</span><i style="width:'+(by[y]/mx*100)+'%"></i><span class="mono" style="text-align:right">'+f1(by[y])+'</span></div>').join('')+'</div>';
+  return h;
+}
+function viewDuty(){
+  if(!S.loaded)return '<div class="empty">Import your logbook to check duty limits.</div>';
+  const now=Math.floor(Date.now()/86400000)+25569;const R=rolling(now);
+  const meter=(lab,o)=>'<div class="meter'+(o.v>=o.l*0.9?' hi':'')+'"><span>'+lab+'</span><span class="trk"><i style="width:'+Math.min(100,o.v/o.l*100)+'%"></i></span><span class="val">'+f1(o.v)+' / '+o.l+'</span></div>';
+  let h='<div class="card" style="margin-top:4px"><label class="f">Regulation for periods without their own choice<select id="regDef">'+Object.keys(REGS).map(k=>'<option value="'+k+'"'+(CFG.reg===k?' selected':'')+'>'+REGS[k]+'</option>').join('')+'</select></label><p class="note" style="margin:8px 0 0">Each flight duty, reserve or standby period can use a different regulation, so you can switch from day to day. Choose it on the flight (Duty section) or when you add a period below. The meters and limits here follow this default.</p></div>';
+  h+='<h2>Flight time, last '+R.ft.map(o=>o.W).join(' / ')+' days</h2>'+R.ft.map(o=>meter(o.W+' days',o)).join('');
+  h+=R.hw.length?'<h2>Hours of work, recorded duty only</h2>'+R.hw.map(o=>meter(o.W+' days',o)).join(''):'<h2>Hours of work</h2><div class="note">CAR 604 has no hours-of-work totals. They apply to CAR 704 and 705 only (CAR 700.29).</div>';
+  h+='<h2>Flags'+(S.flags.length?' ('+S.flags.length+')':'')+'</h2>';
+  if(!S.flags.length)h+='<div class="card"><p style="margin:0">Nothing over a limit since '+serialToISO(S.from)+'. Add duty on and off times to flights to check duty periods and rest.</p></div>';
+  else h+='<div>'+S.flags.slice(0,80).map(f=>{const e=S.entries.find(x=>x.seq===f.seqs[0]);return '<button class="flag" data-seq="'+f.seqs[0]+'"><span class="c'+(f.sev==='over'?'':' chk')+'">'+f.code+'</span><span><div class="t">'+esc(f.msg)+'</div><div class="dt">'+serialToISO(f.date)+(e?' · '+esc([e.v[2],e.v[6]&&e.v[7]?e.v[6]+'-'+e.v[7]:''].filter(Boolean).join(' · ')):'')+'</div></span></button>'}).join('')+(S.flags.length>80?'<div class="note" style="padding:10px 2px">Showing the 80 most recent.</div>':'')+'</div>';
+  const rl=S.rs.slice().sort((x,y)=>y.s-x.s);const dt=v=>serialToISO(Math.floor(v/24))+' '+fmtT(Math.round((v%24)*60));
+  h+='<h2>Type of Duty</h2><div class="card"><p class="note" style="margin:0 0 10px">Daily flight duty sets the duty times on that day\'s flights. Positioning is travel as a passenger to or from a flight. Reserve counts as 33% and standby as 100% toward hours of work (CAR 700.29(3)). Positioning is counted at 100% here, which is an assumption, because the text I could read does not say. Reserve is also checked against the 14 h availability limit, the 10 h between periods and the reserve duty period limit (700.70). Reserve, standby and positioning are kept in this browser and are not written to the spreadsheet. Flight duty is written to the spreadsheet.</p>'
+   +'<div class="grid"><label class="f full">Type<select id="rs_t"><option value="reserve">Reserve availability period</option><option value="standby">Standby</option><option value="positioning">Positioning (travel as a passenger)</option><option value="flight">Daily flight duty (from departure and arrival)</option></select></label>'
+   +'<label class="f full">Regulation<select id="rs_g">'+Object.keys(REGS).map(k=>'<option value="'+k+'"'+(CFG.reg===k?' selected':'')+'>'+REGS[k]+'</option>').join('')+'</select></label>'
+   +'<div class="note full" style="grid-column:1/-1">For flight duty, enter the first departure and the last arrival. Duty starts '+CFG.lead+' min before departure and ends '+CFG.trail+' min after arrival (change this in Settings). It is saved on the first flight of that date in your logbook, and appears in its duty times.</div>'
+   +'<label class="f">Starts, date<input id="rs_sd" type="date"></label><label class="f">Starts, time<input id="rs_st" type="text" inputmode="numeric" placeholder="0600" maxlength="5" autocomplete="off"></label>'
+   +'<label class="f">Ends, date<input id="rs_ed" type="date"></label><label class="f">Ends, time<input id="rs_et" type="text" inputmode="numeric" placeholder="1800" maxlength="5" autocomplete="off"></label></div>'
+   +'<div class="actions" style="margin-top:10px"><button class="btn" id="rs_add" type="button">Add period</button></div>'
+   +(rl.length?'<ul class="list" style="margin-top:10px">'+rl.slice(0,30).map(r=>'<li style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0"><span><b>'+(r.t==='reserve'?'Reserve':r.t==='positioning'?'Positioning':'Standby')+'</b> · '+(r.g||CFG.reg)+' · '+dt(r.s)+' to '+dt(r.e)+' · '+hm(r.e-r.s)+' h</span><button class="btn rsdel" data-id="'+r.id+'" type="button">Remove</button></li>').join('')+'</ul>':'')+'</div>';
+  h+='<h2>Settings</h2><div class="card"><label class="f">Check duty limits from<input id="dutyFrom" type="date" value="'+serialToISO(S.from)+'"></label>'
+   +'<p class="note" style="margin:8px 0 14px">Transport Canada gives Subpart 703 and 704 operators a 48-month transition after the rules were published in December 2018, so this starts at 12 December 2022. Change it to the date your operator moved to these rules. Flight time before this date still counts toward the rolling totals.</p>'
+   +'<div class="grid" style="margin-bottom:14px"><label class="f">Report before departure, min<input id="dLead" type="number" min="0" max="600" step="5" inputmode="numeric" value="'+CFG.lead+'"></label><label class="f">Release after arrival, min<input id="dTrail" type="number" min="0" max="600" step="5" inputmode="numeric" value="'+CFG.trail+'"></label></div>'
+   +'<label class="f" style="margin-bottom:14px">CAR 604 minimum rest, h<input id="rest604" type="number" min="4" max="24" step="0.5" inputmode="decimal" value="'+CFG.rest+'"></label><p class="note" style="margin:-6px 0 14px">The 604 text I could read says crews must get the minimum rest but not how long it is. Enter your operator\'s figure. The split-duty and unforeseen-circumstances extensions are added to it.</p>'
+   +'<label class="f">Days free from duty option (CAR 704 and 705)<select id="hwOpt"><option value="1"'+(CFG.opt===1?' selected':'')+'>Option 1: 60 h in 7 days, 1 day free in 168 h and 4 in 672 h</option><option value="2"'+(CFG.opt===2?' selected':'')+'>Option 2: 70 h in 7 days, 120 h free in 504 h</option></select></label>'
+   +'<p class="note" style="margin:8px 0 0">Your operator picks the option (CAR 700.29(1)(c) or (d)). Option 2 also allows no early, late or night duty, no flight duty period over 12 h and no more than 24 h of duty in 48 h in those weeks.</p></div>';
+  h+='<h2>What is checked</h2><div class="note"><p style="margin:0 0 6px"><b>CAR 704 and 705</b> use Division III of Part VII (CARs 700.19 to 700.72), which is the same text for both subparts.</p><ul>'
+   +'<li>Flight time: 112 h in 28 days, 300 h in 90 days, 1,000 h in 365 days (700.27).</li>'
+   +'<li>Flight duty period against the 700.28 table (9 to 13 h for two pilots, by report time, flights and average flight length), the day VFR table (700.28(9)) and augmented crews (700.60). There is no flat 14 h limit.</li>'
+   +'<li>Split duty (700.50) and unforeseen operational circumstances (700.63), with the 10% in 90 days expectation.</li>'
+   +'<li>Rest (700.40), time zone changes (700.42), early, late and night duty (700.41) and the circadian window (700.51). Early duty begins 02:00 to 06:59, late duty ends 00:00 to 01:59, night duty begins 13:00 to 01:59 and ends after 01:59. A local night\'s rest is 9 h free between 22:30 and 09:30.</li>'
+   +'<li>Hours of work: 192 h in 28 days, 2,200 h in 365 days, 60 or 70 h in 7 days, with reserve at 33% and standby at 100% (700.29). Days free from duty under the option you pick.</li>'
+   +'<li>Reserve: 14 h availability period, 10 h between periods, and the 14 to 18 h reserve duty period limit (700.70).</li>'
+   +'<li>Positioning straight after a flight duty period: if the duty plus positioning goes over the maximum, the rest is the hours of work (up to 3 h over) or the hours of work plus the excess (more than 3 h over), never less than the normal rest, and it cannot go more than 7 h over (700.43). Positioning not followed by a flight counts as a flight duty period for rest. Positioning is not a flight for the 700.28 table.</li></ul>'
+   +'<p style="margin:0 0 6px"><b>CAR 604</b> (private operator) has its own rules in CARs 604.98 to 604.106.</p><ul>'
+   +'<li>Flight time: 120 h in 30 days, 300 h in 90 days, 1,200 h in 12 months (604.98). The 8 h in 24 h limit for single-pilot IFR is not checked.</li>'
+   +'<li>Flight duty period: 14 h, or 15 h if the flight duty periods in the previous 30 days total 70 h or less or the rest before was at least 24 h (604.99(1)).</li>'
+   +'<li>Split duty: a break of at least 4 h in suitable accommodation adds half the break, up to 4 h (604.100). Augmented crew: 17 h with a seat (up to 12 h flight deck duty) or 20 h with a bunk (up to 14 h) (604.101). Unforeseen circumstances: up to 3 h more (604.102). The next rest grows by the extension.</li>'
+   +'<li>Days free: at least 36 consecutive hours in any 7 days, or at least 3 consecutive calendar days in any 17 days (604.104).</li>'
+   +'<li>Positioning straight after a flight duty period: if the duty plus positioning goes over the 604.99 limit, the rest grows by half of the excess (604.105).</li>'
+   +'<li>Rest uses the minimum you enter in Settings, because I could not find the number in the text. Hours of work, reserve and standby limits, time zone, early, late and night and circadian rules are not part of 604, so they are not applied.</li></ul>'
+   +'<p style="margin:0 0 6px"><b>Not checked, any regulation:</b> whether you are actually acclimatized (you enter the time zone difference yourself), reserve notice times, the 120 h rest after going over 60 h in 7 days (700.29(2)), delayed reporting (604.103, 700.52), long-range flights (700.61, 700.62), controlled rest (604.106, 700.72), and augmented-crew reserve limits.</p>'
+   +'<p style="margin:0 0 6px">Times use the 24-hour clock and are read as local time where you are acclimatized. Totals only include duty periods that have times, so real hours of work can be higher. Days with flights but no recorded duty times count as busy from 09:30 to 22:30. Flight time is added up across all your flights whichever regulation each day uses, and each day is judged against the limits of its own regulation. This is a planning aid, not a compliance finding. Confirm against the regulations and your company operations manual.</p>'
+   +'<p style="margin:0">Sources: <a href="https://laws-lois.justice.gc.ca/ENG/REGULATIONS/SOR-96-433/page-69.html" target="_blank" rel="noopener">CARs 604.98 to 604.106</a> · <a href="https://laws-lois.justice.gc.ca/eng/regulations/sor-96-433/page-83.html" target="_blank" rel="noopener">CARs 700.27 to 700.28</a> · <a href="https://laws-lois.justice.gc.ca/eng/regulations/sor-96-433/page-84.html" target="_blank" rel="noopener">CARs 700.29 to 700.60</a> · <a href="https://tc.canada.ca/en/aviation/reference-centre/advisory-circulars/advisory-circular-ac-no-700-047" target="_blank" rel="noopener">Transport Canada AC 700-047</a></p></div>';
+  return h;
+}
+function viewFile(){
+  let h='';
+  if(S.zip||S.sample===false&&S.loaded){
+    h+='<div class="card"><h3>'+esc(S.fileName)+'</h3><p>'+S.entries.length.toLocaleString()+' flights loaded. Changes are kept in this browser until you export.'+(S.dirty?' <span class="chip warn">Not exported</span>':'')+'</p>'
+     +'<div class="actions"><button class="btn primary" id="export">Export .xlsx</button>'+(S.pending?'<button class="btn" id="sharePending">Save exported file</button>':'')+'</div></div>';
+  }
+  h+='<div class="card"><h3>'+(S.zip?'Load a different logbook':'Import your logbook')+'</h3><p>Choose your Pilot_Logbook.xlsx. It is read on this device only. Edits are written back into the same template, so formats, the Dashboard and formulas stay intact.</p>'
+   +'<div class="actions"><label class="btn primary" style="display:inline-block">Choose file<input id="file" type="file" accept=".xlsx" hidden></label>'+(S.loaded&&!S.zip?'':'')+'</div></div>';
+  if(!S.loaded)h+='<div class="card"><h3>Look around first</h3><p>Load a few made-up flights to try adding and editing. Export is off for sample entries.</p><div class="actions"><button class="btn" id="sample">Load sample entries</button></div></div>';
+  if(S.loaded){
+    h+='<div class="card"><h3>Local copy</h3><p>Your logbook is stored in this browser so it is here next time. It is not uploaded anywhere.</p><div class="actions"><button class="btn danger" id="clear">Remove from this browser</button></div></div>';
+  }
+  h+='<p class="note" style="margin:14px 2px">'+(navigator.serviceWorker&&navigator.serviceWorker.controller?'Ready to use offline.':'Open once with a connection to make it work offline.')+' On iPhone, use Share then Add to Home Screen.</p>';
+  return h;
+}
+function render(){
+  document.querySelectorAll('nav.tabs [role=tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===S.tab));
+  $('#tools').hidden=S.tab!=='log'||!S.loaded;$('#fab').hidden=S.tab!=='log'||!S.loaded;
+  if(S.fv!==S.ver)refreshFlags();
+  const nOver=S.flags.length;$('#tabDuty').innerHTML='Duty'+(nOver?' <span class="chip warn sm" style="margin:0 0 0 4px">'+(nOver>99?'99+':nOver)+'</span>':'');
+  renderStatus();if(S.loaded&&S.tab==='log')fillFilters();
+  const v=$('#view');
+  if(S.tab==='log')v.innerHTML=S.loaded?'<section class="panel">'+viewLog()+'</section>':'<section class="panel">'+viewFile()+'</section>';
+  else if(S.tab==='totals')v.innerHTML='<section class="panel">'+viewTotals()+'</section>';
+  else if(S.tab==='duty')v.innerHTML='<section class="panel">'+viewDuty()+'</section>';
+  else v.innerHTML='<section class="panel">'+viewFile()+'</section>';
+}
+
+/* ---------- editor ---------- */
+const GROUPS=[
+ ['Single-engine · day',9,['Dual','PIC','Co-pilot']],['Single-engine · night',12,['Dual','PIC','Co-pilot']],
+ ['Multi-engine · day',15,['Dual','PIC','Co-pilot']],['Multi-engine · night',18,['Dual','PIC','Co-pilot']],
+ ['Cross-country · day',21,['Dual','PIC','Co-pilot']],['Cross-country · night',24,['Dual','PIC','Co-pilot']],
+ ['Landings',27,['Day','Night']],['Instrument',29,['IMC','Hood','Sim','IFR appr.','Holding']],['Other',34,['Instructor','Dual rcvd','Turbo prop','Turbo fan']]];
+const INTCOLS=new Set([27,28,32,33]);
+let editing=null;
+function dl(id,arr){return '<datalist id="'+id+'">'+arr.map(x=>'<option value="'+esc(x)+'">').join('')+'</datalist>'}
+function openEditor(i){
+  const isNew=i==null;
+  const last=S.entries.slice().sort((a,b)=>b.v[1]-a.v[1]||b.seq-a.seq)[0];
+  const e=isNew?{v:{1:Math.floor(Date.now()/86400000)+25569,2:'',3:'',4:me(),5:'',6:'',7:'',8:''},st:{},seq:0}:S.entries[i];
+  if(isNew&&last){e.v[3]=last.v[3]||'';e.st={};}
+  editing={i,isNew,v:Object.assign({},e.v)};
+  const types=typeStats().map(x=>x.t).filter(t=>t!=='—');
+  const field=(id,label,val,type,list,extra)=>'<label class="f" '+(extra||'')+'>'+label+'<input id="'+id+'" type="'+(type||'text')+'" value="'+esc(val==null?'':val)+'"'+(list?' list="'+list+'"':'')+' autocomplete="off"></label>';
+  const dp=v=>{const x=splitDT(v);if(!x)return {date:'',time:''};return {date:serialToISO(x.hasDate?x.day:e.v[1]),time:fmtT(x.min)}};
+  const dOn=dp(e.v[40]),dOff=dp(e.v[41]);if(!dOn.date)dOn.date=serialToISO(e.v[1]);if(!dOff.date)dOff.date=serialToISO(e.v[1]);
+  if(dOff.time&&dOn.time&&!splitDT(e.v[41]).hasDate&&parseT(dOff.time)<=parseT(dOn.time))dOff.date=serialToISO(e.v[1]+1);
+  const dx=parseDx(e.v[8]);const sb={sd:'',st:'',ed:'',et:''};
+  if(dx.split){const q=String(dx.split).split('/');if(q.length===2){const a=q[0].split('T'),b=q[1].split('T');sb.sd=a[0];sb.st=a[1]?a[1].slice(0,2)+':'+a[1].slice(2):'';sb.ed=b[0];sb.et=b[1]?b[1].slice(0,2)+':'+b[1].slice(2):''}}
+  let h='<div class="sheet" role="dialog" aria-label="'+(isNew?'Add flight':'Edit flight')+'"><header><button class="btn" id="cancel">Cancel</button><h2>'+(isNew?'Add flight':'Edit flight')+'</h2><button class="btn primary" id="save">Save</button></header><div class="body">'
+   +'<div class="grid">'
+   +field('f_date','Date (as in your log)',serialToISO(e.v[1]),'date')
+   +field('f_type','Aircraft type',e.v[2]||'','text','dl_type')
+   +field('f_reg','Registration',e.v[3]||'','text','dl_reg')
+   +field('f_pic','Pilot in command',e.v[4]||'','text','dl_name')
+   +field('f_co','Co-pilot, student or passenger',e.v[5]||'','text','dl_name')
+   +field('f_from','From',e.v[6]||'','text','dl_apt')+field('f_to','To',e.v[7]||'','text','dl_apt')
+   +'<label class="f full">Remarks<textarea id="f_rem" rows="2">'+esc(stripDx(stripAug(e.v[8])))+'</textarea></label></div>'
+   +dl('dl_type',types)+dl('dl_reg',uniq(3,60))+dl('dl_name',[...new Set([...uniq(4,60),...uniq(5,60)])])+dl('dl_apt',[...new Set([...uniq(6,120),...uniq(7,120)])])
+   +'<fieldset><legend>Duty (local time, 24-hour clock)</legend><div class="grid"><label class="f full">Regulation<select id="f_regl"><option value="">Default ('+REGS[CFG.reg]+')</option>'+Object.keys(REGS).map(k=>'<option value="'+k+'"'+(dx.reg===k?' selected':'')+'>'+REGS[k]+'</option>').join('')+'</select></label>'
+   +'<label class="f">Duty on, date<input id="f_ond" type="date" value="'+dOn.date+'"></label><label class="f">Duty on, time<input id="f_ont" type="text" inputmode="numeric" placeholder="0830" maxlength="5" autocomplete="off" value="'+dOn.time+'"></label>'
+   +'<label class="f">Duty off, date<input id="f_offd" type="date" value="'+dOff.date+'"></label><label class="f">Duty off, time<input id="f_offt" type="text" inputmode="numeric" placeholder="1745" maxlength="5" autocomplete="off" value="'+dOff.time+'"></label>'
+   +'<label class="f full">Augmented crew<select id="f_aug"><option value="">None (two-pilot crew)</option>'+Object.keys(AUG).map(k=>'<option value="'+k+'"'+(augOf(e.v[8])===k?' selected':'')+'>'+AUG[k][0]+' · up to '+AUG[k][1]+' h</option>').join('')+'</select></label></div>'
+   +'<details style="margin-top:10px"'+(Object.keys(dx).length?' open':'')+'><summary>More duty rules</summary><div class="grid" style="margin-top:10px">'
+   +'<label class="f">Duty ends at<select id="f_end"><option value="">Not set</option><option value="home"'+(dx.end==='home'?' selected':'')+'>Home base</option><option value="away"'+(dx.end==='away'?' selected':'')+'>Away from home base</option></select></label>'
+   +'<label class="f">Time zone difference, h<input id="f_tz" type="number" step="0.5" min="0" max="12" inputmode="decimal" placeholder="0" value="'+(dx.tz||'')+'"></label>'
+   +'<label class="f">Hours away from home base<input id="f_away" type="number" step="1" min="0" inputmode="numeric" placeholder="0" value="'+(dx.away||'')+'"></label>'
+   +'<label class="f">Unforeseen-circumstances extension, h<input id="f_uoc" type="number" step="0.25" min="0" inputmode="decimal" placeholder="0" value="'+(dx.uoc||'')+'"></label>'
+   +'<label class="f full" style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px"><input id="f_vfr" type="checkbox" style="width:auto;min-height:0"'+(dx.vfr?' checked':'')+'> All flights day VFR (uses the day VFR table)</label>'
+   +'<label class="f">Split-duty break starts, date<input id="f_sbd" type="date" value="'+sb.sd+'"></label><label class="f">Break starts, time<input id="f_sbt" type="text" inputmode="numeric" placeholder="1300" maxlength="5" autocomplete="off" value="'+sb.st+'"></label>'
+   +'<label class="f">Break ends, date<input id="f_sed" type="date" value="'+sb.ed+'"></label><label class="f">Break ends, time<input id="f_set" type="text" inputmode="numeric" placeholder="1600" maxlength="5" autocomplete="off" value="'+sb.et+'"></label></div>'
+   +'<div class="note" style="margin-top:6px">Time zone difference is how far local time at the end of this duty is from the last place you were acclimatized (72 h in one zone under 4 h difference, 96 h at 4 h or more). It sets the longer rest from 700.42 and turns off the early/late/night check from 700.41. Split duty needs a break of at least 60 min in suitable accommodation inside this duty. Unforeseen-circumstances extension is the time the pilot-in-command added for events outside the operator\'s control.</div></details>'
+   +'<div class="sumline" id="d_tot"></div><div class="note" style="margin-top:6px">Enter the full duty period once, on the first flight of the day. Other flights that day count toward it automatically. The sheet keeps the date and time, and shows the time.</div><div id="d_chk" style="margin-top:10px"></div></fieldset>'
+   +'<fieldset><legend>Quick hours</legend>'
+   +'<div class="grid"><div class="full"><div class="seg" role="radiogroup" aria-label="Aircraft"><label><input type="radio" name="q_cat" value="me" checked><span>Multi-engine</span></label><label><input type="radio" name="q_cat" value="se"><span>Single-engine</span></label><label><input type="radio" name="q_cat" value="sim"><span>Simulator</span></label></div></div>'
+   +'<div class="full" id="q_rolewrap"><div class="seg" role="radiogroup" aria-label="Your role"><label><input type="radio" name="q_role" value="pic" checked><span>PIC</span></label><label><input type="radio" name="q_role" value="cp"><span>Co-pilot</span></label><label><input type="radio" name="q_role" value="dual"><span>Dual</span></label></div></div>'
+   +'<label class="f">Day hours<input id="q_day" type="number" step="0.1" min="0" inputmode="decimal"></label><label class="f">Night hours<input id="q_night" type="number" step="0.1" min="0" inputmode="decimal"></label>'
+   +'<label class="f">Day landings<input id="q_ld" type="number" step="1" min="0" inputmode="numeric"></label><label class="f">Night landings<input id="q_ln" type="number" step="1" min="0" inputmode="numeric"></label>'
+   +'<label class="f">Actual IMC<input id="q_imc" type="number" step="0.1" min="0" inputmode="decimal"></label><label class="f">IFR approaches<input id="q_app" type="number" step="1" min="0" inputmode="numeric"></label>'
+   +'<label class="f">Holding<input id="q_hold" type="number" step="1" min="0" inputmode="numeric"></label>'
+   +'<label class="f">Turbine class<select id="q_cls"><option value="">None</option><option value="prop">Turbo prop</option><option value="fan">Turbo fan</option></select></label>'
+   +'<label class="f full" id="q_xcwrap" style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px"><input id="q_xc" type="checkbox" style="width:auto;min-height:0" checked> Count as cross-country</label></div>'
+   +'<div style="margin-top:10px"><button class="btn" id="q_fill" type="button">Fill hour columns</button></div><div class="sumline" id="q_hint">Fills the columns below, replacing any hours already there.</div></fieldset>'
+   +'<fieldset><legend>All hour columns</legend><details open><summary>Edit columns directly</summary><div class="cols" id="cols" style="margin-top:10px">'
+   +GROUPS.map(g=>'<div class="gt">'+g[0]+'</div>'+g[2].map((n,k)=>{const c=g[1]+k;return '<label>'+n+'<input data-c="'+c+'" type="number" step="'+(INTCOLS.has(c)?1:0.1)+'" inputmode="decimal" value="'+(e.v[c]!=null?e.v[c]:'')+'"></label>'}).join('')).join('')
+   +'</div><div class="sumline" id="sum"></div></details></fieldset>'
+   +(isNew?'':'<div style="margin-top:18px"><button class="btn danger" id="del" type="button">Delete flight</button></div>')
+   +'</div></div>';
+  $('#sheetHost').innerHTML=h;document.body.style.overflow='hidden';
+  const typeInput=$('#f_type');
+  typeInput.addEventListener('change',()=>{const t=typeInput.value.trim().toUpperCase();typeInput.value=t;const o=typeStats().find(x=>x.t===t);if(o)$('#q_cls').value=o.fan>o.prop&&o.fan>0?'fan':o.prop>0?'prop':'';if(t==='SIM')document.querySelector('input[name=q_cat][value=sim]').checked=true;syncQuick()});
+  const o0=typeStats().find(x=>x.t===(e.v[2]||''));if(o0)$('#q_cls').value=o0.fan>o0.prop&&o0.fan>0?'fan':o0.prop>0?'prop':'';
+  document.querySelectorAll('input[name=q_cat]').forEach(r=>r.addEventListener('change',syncQuick));syncQuick();
+  $('#cols').addEventListener('input',updSum);updSum();
+  let offTouched=false;$('#f_offd').addEventListener('input',()=>{offTouched=true});
+  const autoOff=()=>{if(offTouched)return;const on=parseT($('#f_ont').value),off=parseT($('#f_offt').value),d=$('#f_ond').value;if(on==null||off==null||!d)return;$('#f_offd').value=serialToISO(isoToSerial(d)+(off<=on?1:0))};
+  ['#f_ont','#f_offt','#f_sbt','#f_set'].forEach(id=>$(id).addEventListener('blur',()=>{const m=parseT($(id).value);if(m!=null)$(id).value=fmtT(m)}));
+  $('#f_date').addEventListener('input',()=>{if(!$('#f_ond').value||!editing.touchedOn){$('#f_ond').value=$('#f_date').value;if(!offTouched)$('#f_offd').value=$('#f_date').value;autoOff()}});
+  $('#f_ond').addEventListener('input',()=>{editing.touchedOn=true;autoOff()});
+  document.querySelector('.sheet').addEventListener('input',()=>{autoOff();clearTimeout(dT);dT=setTimeout(updDuty,150)});updDuty();
+  $('#cancel').onclick=closeEditor;$('#save').onclick=saveEditor;$('#q_fill').onclick=quickFill;
+  const del=$('#del');if(del){let armed=false;del.onclick=()=>{if(!armed){armed=true;del.textContent='Tap again to delete this flight';return}S.entries.splice(editing.i,1);afterChange('Flight deleted.')}}
+}
+function syncQuick(){const sim=document.querySelector('input[name=q_cat]:checked').value==='sim';$('#q_rolewrap').hidden=sim;$('#q_xcwrap').style.display=sim?'none':'flex';$('#q_cls').parentElement.hidden=sim;
+  $('#q_day').parentElement.firstChild.textContent=sim?'Sim hours':'Day hours';$('#q_night').parentElement.hidden=sim}
+function updSum(){let t=0;for(const c of [9,10,11,12,13,14,15,16,17,18,19,20]){const x=document.querySelector('[data-c="'+c+'"]');t+=parseFloat(x&&x.value)||0}$('#sum').textContent='Total flight time in these columns: '+f1(t)+' h'}
+function setCol(c,val){const x=document.querySelector('[data-c="'+c+'"]');if(x)x.value=val===''||val==null||val===0?'':String(val)}
+function quickFill(){
+  const cat=document.querySelector('input[name=q_cat]:checked').value,role=(document.querySelector('input[name=q_role]:checked')||{}).value||'pic';
+  const num=id=>{const x=parseFloat($(id).value);return isNaN(x)?0:x};
+  document.querySelectorAll('[data-c]').forEach(x=>{const c=+x.dataset.c;if(c<=37)x.value=''});
+  const day=r1(num('#q_day')),night=r1(num('#q_night'));
+  if(cat==='sim'){setCol(31,day);if(!$('#f_type').value)$('#f_type').value='SIM'}
+  else{
+    const off=role==='dual'?0:role==='pic'?1:2;const base=cat==='me'?[15,18]:[9,12];
+    if(day)setCol(base[0]+off,day);if(night)setCol(base[1]+off,night);
+    if($('#q_xc').checked){if(day)setCol(21+off,day);if(night)setCol(24+off,night)}
+    const tot=r1(day+night);const cls=$('#q_cls').value;if(cls==='prop')setCol(36,tot);if(cls==='fan')setCol(37,tot);
+  }
+  setCol(27,num('#q_ld'));setCol(28,num('#q_ln'));setCol(29,r1(num('#q_imc')));setCol(32,num('#q_app'));setCol(33,num('#q_hold'));
+  updSum();$('#q_hint').textContent='Filled. Check the columns below, then Save.';
+}
+let dT;
+function collectV(){
+  const v={1:$('#f_date').value?isoToSerial($('#f_date').value):0,2:$('#f_type').value.trim().toUpperCase()};
+  [[3,'#f_reg'],[4,'#f_pic'],[5,'#f_co'],[6,'#f_from'],[7,'#f_to']].forEach(([c,id])=>{const x=$(id).value.trim();if(x)v[c]=x});
+  {const ak=$('#f_aug').value;const dxo={};const en=$('#f_end').value;if(en)dxo.end=en;const tzv=parseFloat($('#f_tz').value),awv=parseFloat($('#f_away').value),uov=parseFloat($('#f_uoc').value);
+    if(tzv>0)dxo.tz=tzv;if(awv>0)dxo.away=awv;if(uov>0)dxo.uoc=uov;if($('#f_vfr').checked)dxo.vfr=1;if($('#f_regl').value)dxo.reg=$('#f_regl').value;
+    const sbs=parseT($('#f_sbt').value),sbe=parseT($('#f_set').value);
+    if(sbs!=null&&sbe!=null&&$('#f_sbd').value&&$('#f_sed').value)dxo.split=$('#f_sbd').value+'T'+fmtT(sbs).replace(':','')+'/'+$('#f_sed').value+'T'+fmtT(sbe).replace(':','');
+    const r=(stripDx(stripAug($('#f_rem').value))+(ak?' '+augTag(ak):'')+(Object.keys(dxo).length?' '+dxTag(dxo):'')).trim();if(r)v[8]=r}
+  [3,6,7].forEach(c=>{if(v[c])v[c]=v[c].toUpperCase()});
+  document.querySelectorAll('[data-c]').forEach(x=>{if(x.value!==''){const n=parseFloat(x.value);if(!isNaN(n)&&n!==0)v[+x.dataset.c]=n}});
+  const on=parseT($('#f_ont').value),off=parseT($('#f_offt').value);
+  if(on!=null&&$('#f_ond').value)v[40]=isoToSerial($('#f_ond').value)+on/1440;
+  if(off!=null&&($('#f_offd').value||$('#f_ond').value))v[41]=isoToSerial($('#f_offd').value||$('#f_ond').value)+off/1440;
+  return v;
+}
+function updDuty(){
+  if(!editing||!$('#f_ont'))return;
+  const v=collectV();const both=v[40]!=null&&v[41]!=null;const tl=both?(v[41]-v[40])*24:0;
+  $('#d_tot').textContent=both?(tl>0?'Total duty '+hm(tl)+' h':'Duty off must be after duty on.'):'Total duty appears once both date-times are set. Times use the 24-hour clock, for example 0830.';
+  if(!v[1]||!v[2]){$('#d_chk').innerHTML='';return}
+  const old=editing.isNew?null:S.entries[editing.i];const seq=old?old.seq:S.seq+1;
+  const draft={v,st:{},seq};if(old)[38,39].forEach(c=>{if(old.v[c]!=null)draft.v[c]=old.v[c]});
+  const list=S.entries.filter(x=>x!==old).concat([draft]).sort((a,b)=>a.v[1]-b.v[1]||a.seq-b.seq);
+  const fl=checkAll(list,S.from,S.rs).filter(f=>f.seqs.includes(seq));
+  $('#d_chk').innerHTML=fl.length?fl.map(f=>'<div class="banner" style="margin:6px 0"><b>'+f.code+'</b> · '+esc(f.msg)+'</div>').join(''):(both?'<div class="note">No duty limits exceeded with these times.</div>':'');
+}
+function closeEditor(){$('#sheetHost').innerHTML='';document.body.style.overflow='';editing=null}
+function saveEditor(){
+  if(!$('#f_date').value){toast('Enter the date.');return}
+  const v=collectV();if(!v[2]){toast('Enter the aircraft type.');return}
+  const old=editing.isNew?null:S.entries[editing.i];
+  if(old){[38,39].forEach(c=>{if(old.v[c]!=null)v[c]=old.v[c]})}
+  if((v[40]!=null)!==(v[41]!=null))toast('Set both duty on and off (date and time) so total duty can be calculated.');
+  if(editing.isNew){const tmpl=S.entries.length?S.entries[S.entries.length-1]:null;S.entries.push({v,st:Object.assign({},tmpl?tmpl.st:{}),seq:++S.seq})}
+  else{old.v=v}
+  afterChange(editing.isNew?'Flight added.':'Flight updated.');
+}
+function afterChange(msg){S.ver++;S.dirty=true;closeEditor();S.shown=Math.max(S.shown,80);persist();render();toast(msg+(S.sample?'':' Export from the File tab to keep it in your .xlsx.'))}
+
+/* ---------- events ---------- */
+document.addEventListener('click',async ev=>{
+  const t=ev.target.closest('button,[data-tab]');if(!t)return;
+  if(t.dataset.tab){S.tab=t.dataset.tab;render();window.scrollTo(0,0);return}
+  if(t.classList.contains('row')){openEditor(+t.dataset.i);return}
+  if(t.classList.contains('flag')){const i=S.entries.findIndex(x=>x.seq===+t.dataset.seq);if(i>=0)openEditor(i);return}
+  if(t.id==='fab'){openEditor(null);return}
+  if(t.id==='more'){S.shown+=120;render();return}
+  if(t.id==='export'){exportFile();return}
+  if(t.id==='sharePending'){sharePending();return}
+  if(t.id==='rs_add'){
+    const sd=$('#rs_sd').value,ed=$('#rs_ed').value||sd,st=parseT($('#rs_st').value),et=parseT($('#rs_et').value);
+    if(!sd||st==null||et==null){toast('Enter the start date and both times, for example 0600.');return}
+    if($('#rs_t').value==='flight'){
+      const day=isoToSerial(sd),dayEnd=isoToSerial(ed);const es=S.entries.filter(e=>e.v[1]===day).sort((a,b)=>a.seq-b.seq);
+      if(!es.length){toast('No flight is logged on '+sd+'. Add the flight first.');return}
+      const arr=dayEnd+(et+CFG.trail)/1440,dep=day+(st-CFG.lead)/1440;if(arr<=dep){toast('Arrival must be after departure.');return}
+      es[0].v[40]=dep;es[0].v[41]=arr;{const dxo=parseDx(es[0].v[8]);dxo.reg=$('#rs_g').value;es[0].v[8]=(stripDx(es[0].v[8])+' '+dxTag(dxo)).trim()}S.ver++;S.dirty=true;persist();render();
+      const f=x=>serialToISO(Math.floor(x+1e-9))+' '+fmtT(Math.round((x-Math.floor(x+1e-9))*1440)%1440);
+      toast('Duty set on '+es[0].v[6]+(es[0].v[7]?' to '+es[0].v[7]:'')+': '+f(dep)+' to '+f(arr)+'.');return}
+    const s0=isoToSerial(sd)*24+st/60,e0=isoToSerial(ed)*24+et/60;if(e0<=s0){toast('The end must be after the start.');return}
+    S.rs.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),t:$('#rs_t').value,g:$('#rs_g').value,s:s0,e:e0});S.ver++;persist();render();toast('Added.');return}
+  if(t.classList.contains('rsdel')){S.rs=S.rs.filter(r=>r.id!==t.dataset.id);S.ver++;persist();render();return}
+  if(t.id==='sample'){loadSample();S.tab='log';render();return}
+  if(t.id==='clear'){
+    if(t.dataset.armed!=='1'){t.dataset.armed='1';t.textContent='Tap again to remove';return}
+    await kvDel('state');S.rs=[];S.ver++;S.entries=[];S.zip=null;S.loaded=false;S.dirty=false;S.sample=false;S.tab='file';render();toast('Removed from this browser.');return}
+});
+document.addEventListener('change',async ev=>{
+  const t=ev.target;
+  if(t.id==='file'&&t.files&&t.files[0]){
+    const f=t.files[0];
+    try{const buf=await f.arrayBuffer();const n=await loadWorkbook(buf,f.name);S.tab='log';S.shown=80;S.q='';S.ftype='';S.fyear='';persist();render();toast(n.toLocaleString()+' flights loaded.')}
+    catch(e){toast(e.message||'Could not read that file.')}
+    t.value='';
+  }
+  if(t.id==='dutyFrom'&&t.value){S.from=isoToSerial(t.value);try{localStorage.setItem('dutyFrom',t.value)}catch(e){}S.ver++;render()}
+  if(t.id==='dLead'||t.id==='dTrail'){const n=parseInt(t.value);if(n>=0&&n<=600){const k=t.id==='dLead'?'lead':'trail';CFG[k]=n;try{localStorage.setItem(k==='lead'?'dutyLead':'dutyTrail',String(n))}catch(e){}setTimeout(render,0)}}
+  if(t.id==='regDef'){CFG.reg=t.value;try{localStorage.setItem('dutyReg',t.value)}catch(e){}S.ver++;setTimeout(render,0)}
+  if(t.id==='rest604'){const n=parseFloat(t.value);if(n>=4&&n<=24){CFG.rest=n;try{localStorage.setItem('dutyRest604',String(n))}catch(e){}S.ver++;setTimeout(render,0)}}
+  if(t.id==='hwOpt'){CFG.opt=t.value==='2'?2:1;try{localStorage.setItem('dutyOpt',String(CFG.opt))}catch(e){}S.ver++;render()}
+  if(t.id==='ftype'){S.ftype=t.value;S.shown=80;render()}
+  if(t.id==='fyear'){S.fyear=t.value;S.shown=80;render()}
+});
+let qT;document.addEventListener('input',ev=>{if(ev.target.id==='q'){clearTimeout(qT);const v=ev.target.value;qT=setTimeout(()=>{S.q=v;S.shown=80;const el=$('#view');el.innerHTML='<section class="panel">'+viewLog()+'</section>'},180)}});
+
+/* ---------- boot ---------- */
+render();
+restore().then(ok=>{if(ok){S.tab='log';render()}});
+if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){navigator.serviceWorker.register('sw.js').catch(()=>{});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(S.tab==='file')render()})}
+try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+window.__S=S;window.__build=buildXlsx;window.__check=checkAll;window.__CFG=CFG;
+})();
+</script>
+
+</body></html>
