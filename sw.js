@@ -1,7 +1,7 @@
 /* Pilot Logbook offline cache.
    Opens from the saved copy straight away, then fetches the latest version in the
    background when there is a connection, so the next launch is up to date. */
-const CACHE = 'pilot-logbook-v1';
+const CACHE = 'pilot-logbook-v3';
 const FILES = ['./', './index.html', './jszip.min.js', './manifest.webmanifest',
   './icon-180.png', './icon-192.png', './icon-512.png'];
 

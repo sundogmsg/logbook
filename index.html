@@ -98,7 +98,7 @@ td.mono{font-family:var(--mono)}
 .sheet .body{max-width:760px;margin:0 auto;padding:16px 0 calc(40px + env(safe-area-inset-bottom,0px))}
 .sheet header{max-width:none}
 .grid{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
-.grid .full{grid-column:1/-1}
+.grid.g3{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.grid.g3 label.f{min-width:0}.grid.g3 input{padding-left:6px;padding-right:6px;min-width:0}.grid .full{grid-column:1/-1}
 label.f{display:block;font-size:12px;color:var(--muted);font-weight:500}
 label.f > *{margin-top:4px;color:var(--ink);font-weight:400}
 fieldset{border:1px solid var(--line);border-radius:8px;margin:14px 0 0;padding:12px;background:var(--surface);min-width:0}
@@ -215,7 +215,6 @@ async function loadWorkbook(buf,name){
   const sstF=zip.file('xl/sharedStrings.xml');const sst=sstF?parseSst(await sstF.async('string')):[];
   const xml=await sheetFile.async('string');
   const p=parseSheet(xml,sst);
-  if(!p.entries.length)throw new Error('No flights found in the Logbook sheet.');
   S.zip=zip;S.buf=buf;S.fileName=name||'Pilot_Logbook.xlsx';S.sample=false;
   S.meta={xml,headerEnd:p.headerEnd,totalsStart:p.totalsStart,totalsRow:p.totalsRow,rowAttrs:p.rowAttrs,styles:p.styles};
   S.entries=p.entries.map((e,i)=>({v:e.v,st:e.st,seq:i}));S.seq=S.entries.length;S.dirty=false;S.loaded=true;S.ver++;
@@ -279,17 +278,19 @@ async function buildXlsx(){
   const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   return blob;
 }
-async function exportFile(){
+async function exportFile(blank){
   if(!S.zip){toast('Import your logbook first.');return}
-  const name=(S.fileName||'Pilot_Logbook.xlsx').replace(/^.*[\\/]/,'');
-  let blob;
-  try{blob=await buildXlsx()}catch(e){toast('Could not build the file: '+((e&&e.message)||e));return}
+  const name=blank?'Pilot_Logbook_New.xlsx':(S.fileName||'Pilot_Logbook.xlsx').replace(/^.*[\\/]/,'');
+  let blob;const keep=S.entries;
+  try{if(blank)S.entries=[];blob=await buildXlsx()}catch(e){S.entries=keep;toast('Could not build the file: '+((e&&e.message)||e));return}
+  finally{S.entries=keep}
   const file=new File([blob],name,{type:blob.type});
   let dl=null;try{if(window.claude&&window.claude.use)dl=await window.claude.use('downloads')}catch(e){}
   try{
     if(dl)await dl.save({filename:name,data:blob});
     else if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file]});
     else{const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),10000)}
+    if(blank){toast('New blank logbook saved as '+name+'. Your current logbook is unchanged.');return}
     S.pending=null;S.dirty=false;persist();render();toast('Exported. Open it in Excel to refresh the Dashboard totals.');
   }catch(e){
     if(e&&(e.name==='AbortError'||e.code==='declined')){toast('Export cancelled.');return}
@@ -674,6 +675,8 @@ function viewFile(){
   }
   h+='<div class="card"><h3>'+(S.zip?'Load a different logbook':'Import your logbook')+'</h3><p>Choose your Pilot_Logbook.xlsx. It is read on this device only. Edits are written back into the same template, so formats, the Dashboard and formulas stay intact.</p>'
    +'<div class="actions"><label class="btn primary" style="display:inline-block">Choose file<input id="file" type="file" accept=".xlsx" hidden></label>'+(S.loaded&&!S.zip?'':'')+'</div></div>';
+  h+='<div class="card"><h3>Create a new logbook</h3><p>'+(S.zip?'Makes a blank spreadsheet in the same format as the logbook you loaded: same columns, formats, Dashboard and formulas, with no flights. Your current logbook is not changed. Open the new file here with Choose file when you want to use it.':'Load your logbook once above. Its format is then used to create a blank spreadsheet.')+'</p>'
+   +'<div class="actions"><button class="btn" id="createNew"'+(S.zip?'':' disabled')+'>Create blank .xlsx</button></div></div>';
   if(!S.loaded)h+='<div class="card"><h3>Look around first</h3><p>Load a few made-up flights to try adding and editing. Export is off for sample entries.</p><div class="actions"><button class="btn" id="sample">Load sample entries</button></div></div>';
   if(S.loaded){
     h+='<div class="card"><h3>Local copy</h3><p>Your logbook is stored in this browser so it is here next time. It is not uploaded anywhere.</p><div class="actions"><button class="btn danger" id="clear">Remove from this browser</button></div></div>';
@@ -717,12 +720,13 @@ function openEditor(i){
   const dx=parseDx(e.v[8]);const sb={sd:'',st:'',ed:'',et:''};
   if(dx.split){const q=String(dx.split).split('/');if(q.length===2){const a=q[0].split('T'),b=q[1].split('T');sb.sd=a[0];sb.st=a[1]?a[1].slice(0,2)+':'+a[1].slice(2):'';sb.ed=b[0];sb.et=b[1]?b[1].slice(0,2)+':'+b[1].slice(2):''}}
   let h='<div class="sheet" role="dialog" aria-label="'+(isNew?'Add flight':'Edit flight')+'"><header><button class="btn" id="cancel">Cancel</button><h2>'+(isNew?'Add flight':'Edit flight')+'</h2><button class="btn primary" id="save">Save</button></header><div class="body">'
-   +'<div class="grid">'
-   +field('f_date','Date (as in your log)',serialToISO(e.v[1]),'date')
+   +'<div class="grid g3">'
+   +field('f_date','Date',serialToISO(e.v[1]),'date')
    +field('f_type','Aircraft type',e.v[2]||'','text','dl_type')
    +field('f_reg','Registration',e.v[3]||'','text','dl_reg')
+   +'</div><div class="grid" style="margin-top:10px">'
    +field('f_pic','Pilot in command',e.v[4]||'','text','dl_name')
-   +field('f_co','Co-pilot, student or passenger',e.v[5]||'','text','dl_name')
+   +field('f_co','Second in command',e.v[5]||'','text','dl_name')
    +field('f_from','From',e.v[6]||'','text','dl_apt')+field('f_to','To',e.v[7]||'','text','dl_apt')
    +'<label class="f full">Remarks<textarea id="f_rem" rows="2">'+esc(stripDx(stripAug(e.v[8])))+'</textarea></label></div>'
    +dl('dl_type',types)+dl('dl_reg',uniq(3,60))+dl('dl_name',[...new Set([...uniq(4,60),...uniq(5,60)])])+dl('dl_apt',[...new Set([...uniq(6,120),...uniq(7,120)])])
@@ -747,7 +751,7 @@ function openEditor(i){
    +'<label class="f">Day landings<input id="q_ld" type="number" step="1" min="0" inputmode="numeric"></label><label class="f">Night landings<input id="q_ln" type="number" step="1" min="0" inputmode="numeric"></label>'
    +'<label class="f">Actual IMC<input id="q_imc" type="number" step="0.1" min="0" inputmode="decimal"></label><label class="f">IFR approaches<input id="q_app" type="number" step="1" min="0" inputmode="numeric"></label>'
    +'<label class="f">Holding<input id="q_hold" type="number" step="1" min="0" inputmode="numeric"></label>'
-   +'<label class="f">Turbine class<select id="q_cls"><option value="">None</option><option value="prop">Turbo prop</option><option value="fan">Turbo fan</option></select></label>'
+   +'<label class="f">Turbine class<select id="q_cls"><option value="">None</option><option value="prop">Turbo prop</option><option value="fan" selected>Turbo fan</option></select></label>'
    +'<label class="f full" id="q_xcwrap" style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px"><input id="q_xc" type="checkbox" style="width:auto;min-height:0" checked> Count as cross-country</label></div>'
    +'<div style="margin-top:10px"><button class="btn" id="q_fill" type="button">Fill hour columns</button></div><div class="sumline" id="q_hint">Fills the columns below, replacing any hours already there.</div></fieldset>'
    +'<fieldset><legend>All hour columns</legend><details open><summary>Edit columns directly</summary><div class="cols" id="cols" style="margin-top:10px">'
@@ -757,8 +761,8 @@ function openEditor(i){
    +'</div></div>';
   $('#sheetHost').innerHTML=h;document.body.style.overflow='hidden';
   const typeInput=$('#f_type');
-  typeInput.addEventListener('change',()=>{const t=typeInput.value.trim().toUpperCase();typeInput.value=t;const o=typeStats().find(x=>x.t===t);if(o)$('#q_cls').value=o.fan>o.prop&&o.fan>0?'fan':o.prop>0?'prop':'';if(t==='SIM')document.querySelector('input[name=q_cat][value=sim]').checked=true;syncQuick()});
-  const o0=typeStats().find(x=>x.t===(e.v[2]||''));if(o0)$('#q_cls').value=o0.fan>o0.prop&&o0.fan>0?'fan':o0.prop>0?'prop':'';
+  typeInput.addEventListener('change',()=>{const t=typeInput.value.trim().toUpperCase();typeInput.value=t;const o=typeStats().find(x=>x.t===t);if(o)$('#q_cls').value=o.prop>o.fan&&o.prop>0?'prop':'fan';if(t==='SIM')document.querySelector('input[name=q_cat][value=sim]').checked=true;syncQuick()});
+  const o0=typeStats().find(x=>x.t===(e.v[2]||''));if(o0)$('#q_cls').value=o0.prop>o0.fan&&o0.prop>0?'prop':'fan';
   document.querySelectorAll('input[name=q_cat]').forEach(r=>r.addEventListener('change',syncQuick));syncQuick();
   $('#cols').addEventListener('input',updSum);updSum();
   let offTouched=false;$('#f_offd').addEventListener('input',()=>{offTouched=true});
@@ -838,6 +842,7 @@ document.addEventListener('click',async ev=>{
   if(t.id==='fab'){openEditor(null);return}
   if(t.id==='more'){S.shown+=120;render();return}
   if(t.id==='export'){exportFile();return}
+  if(t.id==='createNew'){exportFile(true);return}
   if(t.id==='sharePending'){sharePending();return}
   if(t.id==='rs_add'){
     const sd=$('#rs_sd').value,ed=$('#rs_ed').value||sd,st=parseT($('#rs_st').value),et=parseT($('#rs_et').value);
@@ -861,7 +866,7 @@ document.addEventListener('change',async ev=>{
   const t=ev.target;
   if(t.id==='file'&&t.files&&t.files[0]){
     const f=t.files[0];
-    try{const buf=await f.arrayBuffer();const n=await loadWorkbook(buf,f.name);S.tab='log';S.shown=80;S.q='';S.ftype='';S.fyear='';persist();render();toast(n.toLocaleString()+' flights loaded.')}
+    try{const buf=await f.arrayBuffer();const n=await loadWorkbook(buf,f.name);S.tab='log';S.shown=80;S.q='';S.ftype='';S.fyear='';persist();render();toast(n?n.toLocaleString()+' flights loaded.':'Blank logbook loaded. Tap + to add your first flight.')}
     catch(e){toast(e.message||'Could not read that file.')}
     t.value='';
   }
