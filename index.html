@@ -156,6 +156,7 @@ details summary{cursor:pointer;font-weight:500;padding:4px 0}
 <div id="toastHost"></div>
 
 <script src="jszip.min.js"></script>
+<script src="newlogbook.js"></script>
 <script>
 (function(){
 'use strict';
@@ -257,9 +258,10 @@ function sorted(){return S.entries.slice().sort((a,b)=>a.v[1]-b.v[1]||a.seq-b.se
 async function buildXlsx(){
   const m=S.meta;const list=sorted();const N=list.length;
   m.dtStyle=list.some(e=>typeof e.v[40]==='number'&&e.v[40]>=1)?await ensureDtStyle(S.zip,(m.styles.AN||'104')):null;
-  const oldT=m.totalsRow,newT=5+N;
+  const oldT=m.totalsRow;let newT=5+N;
   const dataEnd=m.xml.indexOf('</sheetData>');
   let rows='';list.forEach((e,i)=>rows+=rowXml(5+i,e,m));
+  if(!N){rows=rowXml(5,{v:{},st:{}},m);newT=6}/* a table needs at least one data row */
   let tail=m.xml.slice(m.totalsStart,dataEnd).replace(/r="([A-Z]*)(\d+)"/g,(x,c,n)=>+n===oldT?'r="'+c+newT+'"':+n===oldT+1?'r="'+c+(newT+1)+'"':x);
   let suffix=m.xml.slice(dataEnd).replace(/sqref="AP5:AP\d+"/,'sqref="AP5:AP'+(newT-1)+'"');
   let prefix=m.xml.slice(0,m.headerEnd).replace(/<dimension ref="A1:([A-Z]+)\d+"\/>/,(x,c)=>'<dimension ref="A1:'+c+(newT+1)+'"/>');
@@ -267,7 +269,7 @@ async function buildXlsx(){
   const zip=S.zip;
   zip.file('xl/worksheets/sheet1.xml',out);
   const tf=zip.file('xl/tables/table1.xml');let tx=await tf.async('string');
-  tx=tx.replace(/ref="A4:AR\d+"/g,'ref="A4:AR'+(newT)+'"');zip.file('xl/tables/table1.xml',tx);
+  tx=tx.replace(/ref="A4:AR\d+"/g,'ref="A4:AR'+(newT)+'"');tx=tx.replace(/<autoFilter ref="A4:AR\d+"/,'<autoFilter ref="A4:AR'+(newT-1)+'"');zip.file('xl/tables/table1.xml',tx);
   const wf=zip.file('xl/workbook.xml');let wx=await wf.async('string');
   if(!/fullCalcOnLoad/.test(wx))wx=/<calcPr /.test(wx)?wx.replace('<calcPr ','<calcPr fullCalcOnLoad="1" '):wx.replace('</workbook>','<calcPr fullCalcOnLoad="1"/></workbook>');
   zip.file('xl/workbook.xml',wx);
@@ -279,18 +281,20 @@ async function buildXlsx(){
   return blob;
 }
 async function exportFile(blank){
-  if(!S.zip){toast('Import your logbook first.');return}
+  if(!blank&&!S.zip){toast('Import your logbook first.');return}
   const name=blank?'Pilot_Logbook_New.xlsx':(S.fileName||'Pilot_Logbook.xlsx').replace(/^.*[\\/]/,'');
-  let blob;const keep=S.entries;
-  try{if(blank)S.entries=[];blob=await buildXlsx()}catch(e){S.entries=keep;toast('Could not build the file: '+((e&&e.message)||e));return}
-  finally{S.entries=keep}
+  let blob;
+  try{
+    if(blank){const nm=($('#newName')&&$('#newName').value||'').trim();S.newName=nm;blob=await window.buildNewLogbook({name:nm})}
+    else blob=await buildXlsx();
+  }catch(e){toast('Could not build the file: '+((e&&e.message)||e));return}
   const file=new File([blob],name,{type:blob.type});
   let dl=null;try{if(window.claude&&window.claude.use)dl=await window.claude.use('downloads')}catch(e){}
   try{
     if(dl)await dl.save({filename:name,data:blob});
     else if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file]});
     else{const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),10000)}
-    if(blank){toast('New blank logbook saved as '+name+'. Your current logbook is unchanged.');return}
+    if(blank){toast('New logbook saved as '+name+'. Your current logbook is unchanged.');return}
     S.pending=null;S.dirty=false;persist();render();toast('Exported. Open it in Excel to refresh the Dashboard totals.');
   }catch(e){
     if(e&&(e.name==='AbortError'||e.code==='declined')){toast('Export cancelled.');return}
@@ -675,8 +679,9 @@ function viewFile(){
   }
   h+='<div class="card"><h3>'+(S.zip?'Load a different logbook':'Import your logbook')+'</h3><p>Choose your Pilot_Logbook.xlsx. It is read on this device only. Edits are written back into the same template, so formats, the Dashboard and formulas stay intact.</p>'
    +'<div class="actions"><label class="btn primary" style="display:inline-block">Choose file<input id="file" type="file" accept=".xlsx" hidden></label>'+(S.loaded&&!S.zip?'':'')+'</div></div>';
-  h+='<div class="card"><h3>Create a new logbook</h3><p>'+(S.zip?'Makes a blank spreadsheet in the same format as the logbook you loaded: same columns, formats, Dashboard and formulas, with no flights. Your current logbook is not changed. Open the new file here with Choose file when you want to use it.':'Load your logbook once above. Its format is then used to create a blank spreadsheet.')+'</p>'
-   +'<div class="actions"><button class="btn" id="createNew"'+(S.zip?'':' disabled')+'>Create blank .xlsx</button></div></div>';
+  h+='<div class="card"><h3>Create a new logbook</h3><p>Makes a new, empty logbook spreadsheet from scratch, in the same style and column layout. It has a Logbook sheet, Dashboard, Reports and a Print Page, all with formulas, so anyone can use it. It does not need your own file, and nothing you have loaded is changed.</p>'
+   +'<label class="f">Pilot name (printed on the sheets)<input id="newName" type="text" value="'+esc(S.newName!=null?S.newName:me())+'" autocomplete="off"></label>'
+   +'<div class="actions"><button class="btn primary" id="createNew">Create new logbook .xlsx</button></div></div>';
   if(!S.loaded)h+='<div class="card"><h3>Look around first</h3><p>Load a few made-up flights to try adding and editing. Export is off for sample entries.</p><div class="actions"><button class="btn" id="sample">Load sample entries</button></div></div>';
   if(S.loaded){
     h+='<div class="card"><h3>Local copy</h3><p>Your logbook is stored in this browser so it is here next time. It is not uploaded anywhere.</p><div class="actions"><button class="btn danger" id="clear">Remove from this browser</button></div></div>';
