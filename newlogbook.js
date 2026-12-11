@@ -48,7 +48,7 @@ var BORDERS=['<border><left/><right/><top/><bottom/><diagonal/></border>',
  '<border><left style="thin"><color rgb="FFB8C2C9"/></left><right style="thin"><color rgb="FFB8C2C9"/></right><top style="thin"><color rgb="FFB8C2C9"/></top><bottom style="thin"><color rgb="FFB8C2C9"/></bottom><diagonal/></border>',
  '<border><left/><right/><top style="medium"><color rgb="FF14425A"/></top><bottom/><diagonal/></border>'];
 /* number formats */
-var NUMFMTS=[[164,'dd\\-mmm\\-yyyy'],[165,'0.0;\\-0.0;;@'],[166,'0;\\-0;;@'],[167,'dd\\-mmm\\ hh:mm'],[168,'hh:mm'],[169,'0.0'],[170,'#,##0.0']];
+var NUMFMTS=[[164,'dd\\-mmm\\-yyyy'],[165,'0.0;\\-0.0;;@'],[166,'0;\\-0;;@'],[167,'dd\\-mmm\\ hh:mm'],[168,'[h]:mm'],[169,'0.0'],[170,'#,##0.0']];
 xf('def');
 xf('title',{font:2});
 xf('sub',{font:4});
@@ -121,7 +121,8 @@ function logbookSheet(name){
   function dataRow(r,withTotals){
     for(var c=1;c<=44;c++){
       var st=c===1?'date':c<=8?'text':c<=26?'hrs':(c===27||c===28||c===32||c===33)?'int':c<=39?'hrs':(c===40||c===41)?'dt':c===42?'tm':c===43?'hrs':'date';
-      if(c===42)sh.fn(c,r,'IF(AO'+r+'="","",MOD(AO'+r+'-AN'+r+',1))',st,true);
+      /* Total Duty: full length from a date-time pair (past midnight and over 24 h); a time-only pair wraps at midnight. */
+      if(c===42)sh.fn(c,r,'IF(OR(AN'+r+'="",AO'+r+'=""),"",IF(AN'+r+'>=1,AO'+r+'-AN'+r+',MOD(AO'+r+'-AN'+r+',1)))',st,true);
       else if(c===43)sh.fn(c,r,'SUM(I'+r+':T'+r+')',st);
       else if(c===44)sh.fn(c,r,'IF(SUM(AC'+r+':AG'+r+')>0,A'+r+',"")',st,true);
       else sh.blank(c,r,st);
@@ -135,7 +136,7 @@ function logbookSheet(name){
     else if(c===43)sh.fn(c,6,'SUBTOTAL(109,'+ref(HEAD[c-1])+')','toth');
     else sh.blank(c,6,'totl');
   }
-  sh.text(1,7,'Add flights with the + button in the app, or type on the first empty row of the table. Totals follow the filter.','sub');
+  sh.text(1,7,'Add flights with the + button in the app, or type on the first empty row of the table. Totals follow the filter. Duty times are a reference only, not a compliance check.','sub');
   var pane='<sheetViews><sheetView workbookViewId="0" showGridLines="1"><pane xSplit="3" ySplit="4" topLeftCell="D5" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="A5" sqref="A5"/></sheetView></sheetViews>';
   var widths=[12,11,11,18,18,8,8,26];for(var i=9;i<=39;i++)widths.push(7.5);widths.push(13,13,9,9,10);
   var x=wsOpen('<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>','A1:AR7')+pane+'<sheetFormatPr defaultRowHeight="15"/>'+colsXml(widths)

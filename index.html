@@ -157,6 +157,7 @@ details summary{cursor:pointer;font-weight:500;padding:4px 0}
 
 <script src="jszip.min.js"></script>
 <script src="newlogbook.js"></script>
+<script src="importer.js"></script>
 <script>
 (function(){
 'use strict';
@@ -175,8 +176,8 @@ const PIC=[10,13,16,19], CP=[11,14,17,20], DUAL=[9,12,15,18], NIGHT=[12,13,14,18
 
 /* ---------- state ---------- */
 const S={entries:[],seq:0,zip:null,buf:null,fileName:'',sample:false,dirty:false,tab:'log',shown:80,
-  meta:null,loaded:false,q:'',ftype:'',fyear:'',ver:0,fv:-1,flags:[],flagMap:new Map(),rs:[],from:isoToSerial('2022-12-12')};
-try{const f=localStorage.getItem('dutyFrom');if(f&&/^\d{4}-\d\d-\d\d$/.test(f))S.from=isoToSerial(f)}catch(e){}
+  meta:null,loaded:false,q:'',ftype:'',fyear:'',ver:0,fv:-1,flags:[],flagMap:new Map(),rs:[],from:0,fromUser:null};
+try{const f=localStorage.getItem('dutyFrom');if(f&&/^\d{4}-\d\d-\d\d$/.test(f))S.fromUser=isoToSerial(f)}catch(e){}
 
 /* ---------- toast ---------- */
 let toastT;
@@ -212,7 +213,7 @@ async function loadWorkbook(buf,name){
   if(typeof JSZip==='undefined')throw new Error('The file reader is still loading. Try again in a moment.');
   const zip=await JSZip.loadAsync(buf);
   const sheetFile=zip.file('xl/worksheets/sheet1.xml');
-  if(!sheetFile||!zip.file('xl/tables/table1.xml'))throw new Error('This does not look like the Pilot Logbook template.');
+  if(!sheetFile||!zip.file('xl/tables/table1.xml'))throw new Error('This does not look like the Pilot Logbook template. For a logbook in another layout, use Import another logbook on the File tab.');
   const sstF=zip.file('xl/sharedStrings.xml');const sst=sstF?parseSst(await sstF.async('string')):[];
   const xml=await sheetFile.async('string');
   const p=parseSheet(xml,sst);
@@ -223,9 +224,10 @@ async function loadWorkbook(buf,name){
 }
 
 /* ---------- xlsx write ---------- */
-async function ensureDtStyle(zip,baseStyle){
+/* Clones a cell style with another number format. Used for duty date-times and for the Total Duty length ([h]:mm keeps counting past 24 h). */
+async function ensureDtStyle(zip,baseStyle,code){
   const f=zip.file('xl/styles.xml');if(!f)return null;let x=await f.async('string');
-  const code='dd\\-mmm\\ hh:mm';const re=n=>n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  code=code||'dd\\-mmm\\ hh:mm';const re=n=>n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   let id,m=new RegExp('<numFmt numFmtId="(\\d+)" formatCode="'+re(code)+'"/>').exec(x);
   if(m)id=m[1];else{
     const ids=[...x.matchAll(/<numFmt numFmtId="(\d+)"/g)].map(q=>+q[1]);id=String(Math.max(163,...ids)+1);
@@ -238,13 +240,17 @@ async function ensureDtStyle(zip,baseStyle){
   if(idx<0){x=x.replace(cx[0],'<cellXfs count="'+(xfs.length+1)+'">'+cx[2]+clone+'</cellXfs>');idx=xfs.length}
   zip.file('xl/styles.xml',x);return String(idx);
 }
+/* Total Duty: a full date-time gives the whole length (past midnight and over 24 h). Older time-only values wrap at midnight. */
+const dutyF=r=>'IF(OR(AN'+r+'="",AO'+r+'=""),"",IF(AN'+r+'&gt;=1,AO'+r+'-AN'+r+',MOD(AO'+r+'-AN'+r+',1)))';
+function dutyLen(v){const on=v[40],off=v[41];if(typeof on!=='number'||typeof off!=='number')return null;const d=on>=1?off-on:(((off-on)%1)+1)%1;return Math.round(d*1440)/1440}
 function rowXml(rn,e,meta){
   let o='';
   for(let c=1;c<=44;c++){
     const L=colName(c);let sv=e.st[L]!=null?e.st[L]:meta.styles[L];
     if((c===40||c===41)&&meta.dtStyle&&typeof e.v[c]==='number'&&e.v[c]>=1)sv=meta.dtStyle;
+    if(c===42&&meta.durStyle)sv=meta.durStyle;
     const sa=sv!=null?' s="'+sv+'"':'';
-    if(c===42)o+='<c r="'+L+rn+'"'+sa+' t="str"><f>IF(AO'+rn+'="","",MOD(AO'+rn+'-AN'+rn+',1))</f><v></v></c>';
+    if(c===42){const dl=dutyLen(e.v);o+=dl==null?'<c r="'+L+rn+'"'+sa+' t="str"><f>'+dutyF(rn)+'</f><v></v></c>':'<c r="'+L+rn+'"'+sa+'><f>'+dutyF(rn)+'</f><v>'+dl+'</v></c>'}
     else if(c===43)o+='<c r="'+L+rn+'"'+sa+'><f>SUM(I'+rn+':T'+rn+')</f></c>';
     else if(c===44)o+='<c r="'+L+rn+'"'+sa+' t="str"><f>IF(SUM(AC'+rn+':AG'+rn+')&gt;0,A'+rn+',"")</f><v></v></c>';
     else{const val=e.v[c];
@@ -254,10 +260,20 @@ function rowXml(rn,e,meta){
   }
   return '<row r="'+rn+'"'+meta.rowAttrs+'>'+o+'</row>';
 }
+/* If the table carries a calculated formula for Total Duty, swap the old midnight-wrapping one for the full-length one, so new rows typed in Excel match. */
+function fixDutyColumn(tx){
+  const cols=tx.match(/<tableColumn\b[^>]*?(?:\/>|>[\s\S]*?<\/tableColumn>)/g)||[];const c=cols[41];if(!c||!/<calculatedColumnFormula/.test(c))return tx;
+  const nm=k=>{const m=/ name="([^"]*)"/.exec(cols[k]||'');return m?unesc(m[1]):null};const on=nm(39),off=nm(40),tm=/ displayName="([^"]*)"/.exec(tx);
+  if(!on||!off||!tm||/[\[\]#']/.test(on+off))return tx;
+  const R=n=>tm[1]+'[[#This Row],['+esc(n)+']]';
+  const f='IF(OR('+R(on)+'="",'+R(off)+'=""),"",IF('+R(on)+'&gt;=1,'+R(off)+'-'+R(on)+',MOD('+R(off)+'-'+R(on)+',1)))';
+  return tx.replace(c,c.replace(/<calculatedColumnFormula[^>]*>[\s\S]*?<\/calculatedColumnFormula>/,'<calculatedColumnFormula>'+f+'</calculatedColumnFormula>'));
+}
 function sorted(){return S.entries.slice().sort((a,b)=>a.v[1]-b.v[1]||a.seq-b.seq)}
 async function buildXlsx(){
   const m=S.meta;const list=sorted();const N=list.length;
   m.dtStyle=list.some(e=>typeof e.v[40]==='number'&&e.v[40]>=1)?await ensureDtStyle(S.zip,(m.styles.AN||'104')):null;
+  m.durStyle=m.styles.AP!=null?await ensureDtStyle(S.zip,m.styles.AP,'[h]:mm'):null;
   const oldT=m.totalsRow;let newT=5+N;
   const dataEnd=m.xml.indexOf('</sheetData>');
   let rows='';list.forEach((e,i)=>rows+=rowXml(5+i,e,m));
@@ -269,7 +285,7 @@ async function buildXlsx(){
   const zip=S.zip;
   zip.file('xl/worksheets/sheet1.xml',out);
   const tf=zip.file('xl/tables/table1.xml');let tx=await tf.async('string');
-  tx=tx.replace(/ref="A4:AR\d+"/g,'ref="A4:AR'+(newT)+'"');tx=tx.replace(/<autoFilter ref="A4:AR\d+"/,'<autoFilter ref="A4:AR'+(newT-1)+'"');zip.file('xl/tables/table1.xml',tx);
+  tx=tx.replace(/ref="A4:AR\d+"/g,'ref="A4:AR'+(newT)+'"');tx=tx.replace(/<autoFilter ref="A4:AR\d+"/,'<autoFilter ref="A4:AR'+(newT-1)+'"');tx=fixDutyColumn(tx);zip.file('xl/tables/table1.xml',tx);
   const wf=zip.file('xl/workbook.xml');let wx=await wf.async('string');
   if(!/fullCalcOnLoad/.test(wx))wx=/<calcPr /.test(wx)?wx.replace('<calcPr ','<calcPr fullCalcOnLoad="1" '):wx.replace('</workbook>','<calcPr fullCalcOnLoad="1"/></workbook>');
   zip.file('xl/workbook.xml',wx);
@@ -368,9 +384,9 @@ const DX_RE=/\[Duty:([^\]]*)\]/;
 function parseDx(rem){const m=DX_RE.exec(rem||'');const o={};if(!m)return o;
   m[1].split(';').forEach(t=>{t=t.trim();if(!t)return;const i=t.indexOf('=');if(i<0)o[t]=true;else o[t.slice(0,i).trim()]=t.slice(i+1).trim()});
   ['tz','away','uoc'].forEach(k=>{if(o[k]!==undefined)o[k]=parseFloat(o[k])||0});return o}
-function dxTag(o){const p=[];if(o.end)p.push('end='+o.end);if(o.tz)p.push('tz='+o.tz);if(o.away)p.push('away='+o.away);if(o.uoc)p.push('uoc='+o.uoc);if(o.vfr)p.push('vfr');if(o.reg)p.push('reg='+o.reg);if(o.split)p.push('split='+o.split);return p.length?'[Duty: '+p.join('; ')+']':''}
+function dxTag(o){const p=[];if(o.end)p.push('end='+o.end);if(o.tz)p.push('tz='+o.tz);if(o.away)p.push('away='+o.away);if(o.uoc)p.push('uoc='+o.uoc);if(o.vfr)p.push('vfr');if(o.sp)p.push('sp');if(o.reg)p.push('reg='+o.reg);if(o.split)p.push('split='+o.split);return p.length?'[Duty: '+p.join('; ')+']':''}
 function stripDx(rem){return (rem||'').replace(DX_RE,'').replace(/\s{2,}/g,' ').trim()}
-const CFG={opt:1,lead:90,trail:15,reg:'704',rest:10};try{const g=localStorage.getItem('dutyReg');if(g==='604'||g==='704'||g==='705')CFG.reg=g;const rr=parseFloat(localStorage.getItem('dutyRest604'));if(rr>=4&&rr<=24)CFG.rest=rr;if(localStorage.getItem('dutyOpt')==='2')CFG.opt=2;const l=parseInt(localStorage.getItem('dutyLead')),t=parseInt(localStorage.getItem('dutyTrail'));if(l>=0&&l<=600)CFG.lead=l;if(t>=0&&t<=600)CFG.trail=t}catch(e){}
+const CFG={opt:1,lead:90,trail:15,reg:'704',rest:10};try{const g=localStorage.getItem('dutyReg');if(['604','704','705','135','135S','91K','91'].includes(g))CFG.reg=g;const rr=parseFloat(localStorage.getItem('dutyRest604'));if(rr>=4&&rr<=24)CFG.rest=rr;if(localStorage.getItem('dutyOpt')==='2')CFG.opt=2;const l=parseInt(localStorage.getItem('dutyLead')),t=parseInt(localStorage.getItem('dutyTrail'));if(l>=0&&l<=600)CFG.lead=l;if(t>=0&&t<=600)CFG.trail=t}catch(e){}
 
 function dutyPeriods(list){
   const anchors=[],flights=[];
@@ -392,15 +408,29 @@ function wocl(a){for(let d=Math.floor(a.start/24);d<=Math.floor(a.end/24);d++)if
 /* early duty begins 02:00-06:59, late duty ends 00:00-01:59, night duty begins 13:00-01:59 and ends after 01:59 (AC 700-047) */
 function dutyClass(a){const sh=((a.start%24)+24)%24,eh=((a.end%24)+24)%24;const c={early:sh>=2&&sh<7,late:eh<2&&a.len>0,night:false};
   if(sh>=13||sh<2){const b=(Math.floor((a.start-2)/24)+1)*24+2;c.night=a.end>b}return c}
-const REGS={'604':'CAR 604 · Private operator','704':'CAR 704 · Commuter','705':'CAR 705 · Airline'};
-const regOf=a=>a.dx.reg||CFG.reg;
-const is7=r=>r!=='604';
+/* Regulation choices. Canada: CARs Part VI Subpart 4 (604) and Part VII Subparts 4 and 5 (704, 705), whose fatigue rules are Part VII Division III.
+   United States: 14 CFR Part 135 Subpart F and Part 91 (Subpart K for fractional ownership). */
+const REGS={'604':'CAR 604 · Private operators','704':'CAR 704 · Commuter operations','705':'CAR 705 · Airline operations',
+  '135':'14 CFR 135 · On-demand (135.267)','135S':'14 CFR 135 · Scheduled (135.265)','91K':'14 CFR 91 Subpart K · Fractional ownership','91':'14 CFR 91 · General (no duty limits)'};
+const REG_GROUPS=[['Canada (CARs)',['604','704','705']],['United States (14 CFR)',['135','135S','91K','91']]];
+function regOptions(sel,withDefault){return (withDefault?'<option value="">Default ('+REGS[CFG.reg]+')</option>':'')+REG_GROUPS.map(g=>'<optgroup label="'+g[0]+'">'+g[1].map(k=>'<option value="'+k+'"'+(sel===k?' selected':'')+'>'+REGS[k]+'</option>').join('')+'</optgroup>').join('')}
+const regOf=a=>(a.dx.reg&&REGS[a.dx.reg])?a.dx.reg:CFG.reg;
+const is7=r=>r==='704'||r==='705';/* CARs Part VII Division III */
+const isUS=r=>r==='135'||r==='135S'||r==='91K'||r==='91';
+const DISCLAIMER='Duty is a reference-only feature. It is a planning aid, not a compliance finding. Your operator\'s approved duty scheme, operations manual and the current regulations govern.';
 function fdpCalc(a,an,i){
   const n=a.legs.length,fh=a.legs.reduce((t,e)=>t+hoursOf(e),0),avg=n?fh/n:1,sh=((a.start%24)+24)%24;
   const reg=regOf(a),r7=is7(reg);let ak=augOf(a.e.v[8]),note='';
-  if(ak&&(ak.indexOf('p604')===0)===r7){note='The augmented crew choice belongs to a different regulation than '+REGS[reg]+' and is ignored';ak=''}
+  if(ak&&(isUS(reg)||(ak.indexOf('p604')===0)!==(reg==='604'))){note='The augmented crew choice belongs to a different regulation than '+REGS[reg]+' and is ignored';ak=''}
   let base,sec,desc;
-  if(!r7){
+  if(isUS(reg)){
+    if(reg==='91K'){base=14;sec='14 CFR 91.1059(c)(2)';desc='14 h duty period'}
+    else if(reg==='135'){base=14;sec='14 CFR 135.267(c), (d)';desc='14 h: 10 h of rest is needed in the 24 h before the assignment ends'}
+    else{base=Infinity;sec='';desc='no duty period limit'}
+    if(a.dx.split)note='Split duty is not part of '+REGS[reg]+', so the break is ignored';
+    return {base,sec,desc,ext:0,note,reg,r7:false,us:true,uocMax:0,uocSec:'',uoc:0,n};
+  }
+  if(reg==='604'){
     if(ak){base=AUG[ak][1];sec='604.101';desc='augmented crew, '+AUG[ak][0]}
     else{let prev=0;for(let j=0;j<i;j++)if(an[j].start>a.start-30*24)prev+=an[j].len;
       const rest=i>0?a.start-an[i-1].end:1e9;
@@ -414,12 +444,12 @@ function fdpCalc(a,an,i){
   if(a.dx.split){const q=String(a.dx.split).split('/').map(x=>{const t=x.split('T');const m=parseT(t[1]);return t[0]&&m!=null?isoToSerial(t[0])*24+m/60:null});
     if(q.length===2&&q[0]!=null&&q[1]!=null&&q[1]>q[0]){const bm=Math.round((q[1]-q[0])*60);
       if(q[0]<a.start-1e-9||q[1]>a.end+1e-9)note='The split-duty break is not inside the duty period. Check the dates and times';
-      else if(!r7){if(bm<240)note='Split-duty break is '+bm+' min. It needs at least 4 consecutive hours in suitable accommodation (CAR 604.100)';else ext=Math.min(4,bm/120)}
+      else if(reg==='604'){if(bm<240)note='Split-duty break is '+bm+' min. It needs at least 4 consecutive hours in suitable accommodation (CAR 604.100)';else ext=Math.min(4,bm/120)}
       else if(bm<60)note='Split-duty break is '+bm+' min. It needs at least 60 min in suitable accommodation (CAR 700.50)';
       else{let w=0;for(let d=Math.floor(q[0]/24);d<=Math.floor(q[1]/24);d++)w+=Math.max(0,Math.min(q[1],d*24+6)-Math.max(q[0],d*24))*60;
         w=Math.round(w);const dm=bm-w;const ded=Math.min(45,w);ext=((w-ded)+Math.max(0,dm-(45-ded))*0.5)/60}}
     else note='The split-duty break times are not valid'}
-  return {base,sec,desc,ext,note,reg,r7,uocMax:!r7?3:(ak?(n===1?3:2):2),uocSec:!r7?'604.102':'700.63',uoc:a.dx.uoc||0,n};
+  return {base,sec,desc,ext,note,reg,r7,uocMax:!r7?3:(ak?(n===1?3:2):(a.dx.sp?1:2)),uocSec:!r7?'604.102':'700.63',uoc:a.dx.uoc||0,n};
 }
 function checkAll(list,from,rs){
   rs=rs||[];
@@ -431,17 +461,17 @@ function checkAll(list,from,rs){
   const byDay=new Map(),seqDay=new Map();
   list.forEach(e=>{if(e.v[2]==='SIM')return;const h=hoursOf(e);if(!h)return;const d=e.v[1];byDay.set(d,(byDay.get(d)||0)+h);if(!seqDay.has(d))seqDay.set(d,[]);seqDay.get(d).push(e.seq)});
   const days=[...byDay.keys()].sort((a,b)=>a-b);
-  [[28,112,'FT28','700.27(1)(a)',1],[90,300,'FT90','700.27(1)(b)',1],[365,1000,'FT365','700.27(1)(c)',1],[30,120,'FT30','604.98(1)(c)',0],[90,300,'FT90','604.98(1)(b)',0],[365,1200,'FT365','604.98(1)(a)',0]].forEach(([W,lim,code,sec,r7])=>{
+  const c7=r=>is7(r),c604=r=>r==='604',c135S=r=>r==='135S';
+  [[28,112,'FT28','CAR 700.27(1)(a)',c7],[90,300,'FT90','CAR 700.27(1)(b)',c7],[365,1000,'FT365','CAR 700.27(1)(c)',c7],[30,120,'FT30','CAR 604.98(1)(c)',c604],[90,300,'FT90','CAR 604.98(1)(b)',c604],[365,1200,'FT365','CAR 604.98(1)(a)',c604],[7,34,'FT7','14 CFR 135.265(a)(3)',c135S]].forEach(([W,lim,code,sec,ok])=>{
     let lo=0,sum=0;
     for(let i=0;i<days.length;i++){const d=days[i];sum+=byDay.get(d);while(days[lo]<=d-W){sum-=byDay.get(days[lo]);lo++}
-      if(d>=from&&sum>lim+1e-6&&is7(regDay(d))===!!r7)add('over',code,d,seqDay.get(d),'Flight time '+f1(sum)+' h in '+W+' days, over the '+lim+' h limit (CAR '+sec+')')}
+      if(d>=from&&sum>lim+1e-6&&ok(regDay(d)))add('over',code,d,seqDay.get(d),'Flight time '+f1(sum)+' h in '+W+' days, over the '+lim+' h limit ('+sec+')')}
   });
   /* flight duty period */
   an.forEach(a=>{if(a.sd<from)return;const f=fc.get(a);const n=a.legs.length;
     if(a.len<=0){add('check','FDP',a.sd,[a.e.seq],'Duty off is not after duty on. Check the dates and times');return}
-    if(a.len>=24)add('check','FDP',a.sd,[a.e.seq],'Duty period of '+hm(a.len)+' h. The sheet\'s Total Duty column shows only the time beyond whole days');
     if(f.note)add('check','SPLIT',a.sd,[a.e.seq],f.note);
-    if(!n)return;
+    if(!n||f.us)return;
     const normal=f.base+f.ext,total=normal+f.uoc;
     if(f.uoc>f.uocMax+1e-9)add('over','UOC',a.sd,[a.e.seq],'Unforeseen-circumstances extension of '+hm(f.uoc)+' h is over the '+hm(f.uocMax)+' h the pilot-in-command may use (CAR '+f.uocSec+')');
     if(f.uoc>0&&a.len<=normal+1e-9)add('check','UOC',a.sd,[a.e.seq],'An extension is recorded but the duty is within its normal maximum of '+hm(normal)+' h. It only applies when the maximum would be exceeded (CAR '+f.uocSec+')');
@@ -449,10 +479,6 @@ function checkAll(list,from,rs){
       const hint=(f.uoc===0&&a.len<=normal+f.uocMax+1e-9)?'. If the pilot-in-command extended it for unforeseen operational circumstances, record that under More duty rules':'';
       add('over','FDP',a.sd,[a.e.seq],'Flight duty period '+hm(a.len)+' h is over the '+hm(total)+' h limit ('+f.desc+(f.ext?'; split-duty extension '+hm(f.ext)+' h':'')+(f.uoc?'; unforeseen-circumstances extension '+hm(f.uoc)+' h':'')+'; CAR '+f.sec+')'+hint)}
     else if(f.uoc>0&&a.len>normal+1e-9)add('check','UOC',a.sd,[a.e.seq],'Extended '+hm(a.len-normal)+' h past the normal maximum for unforeseen operational circumstances. The following rest must be at least that much longer (CAR '+f.uocSec+')')});
-  /* 700.63 expectation: exceedances within 10% of flight duty periods in 90 days (Subparts 704 and 705) */
-  an.forEach(a=>{if(a.sd<from)return;const f=fc.get(a);if(!f.r7||a.len<=f.base+f.ext+1e-9)return;
-    const w=an.filter(b=>b.start<=a.start&&b.start>a.start-90*24&&b.legs.length&&is7(regOf(b)));const x=w.filter(b=>{const g=fc.get(b);return b.len>g.base+g.ext+1e-9}).length;
-    if(w.length>=5&&x/w.length>0.1)add('check','UOC10',a.sd,[a.e.seq],x+' of '+w.length+' flight duty periods in the last 90 days went past their maximum. Operators are expected to keep this to 10% or less')});
   /* 700.51 consecutive duty periods touching 02:00-05:59 (704 and 705 duty only) */
   let run=0,prev=null;
   an.forEach(a=>{
@@ -465,7 +491,8 @@ function checkAll(list,from,rs){
   for(let i=1;i<an.length;i++){const p=an[i-1],c=an[i];if(c.sd<from)continue;const gap=c.start-p.end;
     if(gap<0){add('check','REST',c.sd,[c.e.seq,p.e.seq],'This duty period overlaps the one before it. Check the times');continue}
     const pf=fc.get(p);
-    if(!is7(regOf(c))){
+    if(isUS(regOf(c)))continue;/* US rest is checked in its own block */
+    if(regOf(c)==='604'){
       const need=CFG.rest+pf.ext+pf.uoc;
       if(Math.round(gap*60)<Math.round(need*60))add('over','REST',c.sd,[c.e.seq],'Rest before this duty is '+hm(gap)+' h, under the '+hm(need)+' h set for CAR 604 ('+hm(CFG.rest)+' h minimum'+(pf.ext?' plus the '+hm(pf.ext)+' h split-duty extension (604.100)':'')+(pf.uoc?' plus the '+hm(pf.uoc)+' h extension (604.102)':'')+'). The regulation text I could read does not give the minimum, so check it in Settings');
       continue}
@@ -506,9 +533,10 @@ function checkAll(list,from,rs){
   rs.forEach(r=>iv.push([r.s,r.e,null]));
   iv.sort((a,b)=>a[0]-b[0]);const mg=[];iv.forEach(x=>{const l=mg[mg.length-1];if(l&&x[0]<=l[1]){if(x[1]>l[1]){l[1]=x[1];if(x[2])l[2]=x[2]}}else mg.push([x[0],x[1],x[2]])});
   if(mg.length>1){const c0=mg[0][0],c1=mg[mg.length-1][1];
-    const spans=[],blocks=[],gaps=[],s36=[];
+    const spans=[],blocks=[],gaps=[],s36=[],s24=[];
     for(let i=0;i+1<mg.length;i++){const gs=mg[i][1],ge=mg[i+1][0];if(ge-gs<9)continue;gaps.push([gs,ge]);
       if(ge-gs>=36-1e-9)s36.push({start:ge-36,end:gs+36});
+      if(ge-gs>=24-1e-9)s24.push({start:ge-24,end:gs+24});
       for(let k=Math.floor((gs-9.5)/24);k<=Math.ceil(ge/24)+1;k++)if(nightOK(gs,ge,k)&&nightOK(gs,ge,k+1))spans.push({start:Math.max(gs,24*k-1.5),end:Math.min(ge,24*(k+1)+9.5)});
       if(ge-gs>=120-1e-9&&nightsIn(gs,ge)>=5)blocks.push({start:gs,end:ge})}
     const lastEntry=d=>{let r=null;for(const e of list){if(e.v[1]<=d)r=e;else break}return r};
@@ -521,10 +549,67 @@ function checkAll(list,from,rs){
       scan(spans,1,168,'DAYS',(d)=>a7(d),(a,b)=>'No single day free from duty in a 168 h stretch ending '+serialToISO(Math.floor(b.end/24))+'. One is needed in any 168 consecutive hours (CAR 700.29(1)(c))');
       scan(spans,4,672,'DAYS',(d)=>a7(d),(a,b)=>'Fewer than 4 single days free from duty in a 672 h stretch ending '+serialToISO(Math.floor(b.end/24))+' (CAR 700.29(1)(c))')}
     else scan(blocks,1,504,'DAYS',(d)=>a7(d),(a,b)=>'No 120 h free from duty (including 5 local nights\' rest) in a 504 h stretch ending '+serialToISO(Math.floor(b.end/24))+' (CAR 700.29(1)(d))');
-    scan(s36,1,168,'DAYS',(d,b)=>!a7(d)&&b.end-408>=c0&&!has3(b.end-408,b.end),(a,b)=>'No 36 consecutive hours free from duty in the 7 days ending '+serialToISO(Math.floor(b.end/24))+', and no 3 consecutive calendar days free in the 17 days ending then (CAR 604.104)')}
-  /* positioning: 700.43 (704 and 705) and 604.105 (604). Positioning is not a flight for the 700.28 table. */
+    scan(s36,1,168,'DAYS',(d,b)=>regDay(d)==='604'&&b.end-408>=c0&&!has3(b.end-408,b.end),(a,b)=>'No 36 consecutive hours free from duty in the 7 days ending '+serialToISO(Math.floor(b.end/24))+', and no 3 consecutive calendar days free in the 17 days ending then (CAR 604.104)');
+    scan(s24,1,168,'DAYS',(d)=>regDay(d)==='135S',(a,b)=>'No 24 consecutive hours free from duty in the 7 days ending '+serialToISO(Math.floor(b.end/24))+' (14 CFR 135.265(d))')}
+  /* United States, 14 CFR: Part 135 Subpart F (135.263 to 135.267) and Part 91 Subpart K (91.1057 to 91.1059).
+     Part 91 outside Subpart K sets no flight, duty or rest limits, so periods marked 91 are only recorded.
+     Reserve is treated as not rest (91.1057(a): reserve is neither duty nor rest). */
+  {
+    const usR=r=>r==='135'||r==='135S'||r==='91K';
+    const usAn=an.filter(a=>usR(regOf(a)));
+    const freeIn=(w0,w1)=>{let best=0,cur=w0;for(const x of mg){if(x[1]<=cur)continue;if(x[0]>=w1)break;best=Math.max(best,x[0]-cur);cur=Math.max(cur,x[1]);if(cur>=w1)break}if(cur<w1)best=Math.max(best,w1-cur);return best};
+    const fhOf=a=>a.legs.reduce((u,e)=>u+hoursOf(e),0);
+    usAn.forEach(a=>{if(a.sd<from||a.len<=0)return;const reg=regOf(a),one=!!a.dx.sp,lim=one?8:10,crew=(one?'one':'two')+'-pilot crew';
+      const ft=usAn.filter(b=>b.start>a.end-24+1e-9&&b.start<=a.start+1e-9).reduce((t,b)=>t+fhOf(b),0),fr=freeIn(a.end-24,a.end);
+      if(reg==='135'){
+        if(ft>lim+1e-9)add('over','FT24',a.sd,[a.e.seq],'Flight time '+f1(ft)+' h in 24 consecutive hours, over the '+lim+' h limit for a '+crew+' (14 CFR 135.267(b))');
+        if(a.len>14+1e-9)add('over','FDP',a.sd,[a.e.seq],'Duty period '+hm(a.len)+' h. At least 10 consecutive hours of rest are needed in the 24 h before an assignment ends, so duty cannot run past 14 h (14 CFR 135.267(c), (d))');
+        else if(fr<10-1e-9)add('over','REST',a.sd,[a.e.seq],'Only '+hm(fr)+' h of consecutive rest in the 24 h before this duty ends. At least 10 h is needed (14 CFR 135.267(d))');
+      }else if(reg==='135S'){
+        const fh=fhOf(a);
+        if(one&&ft>8+1e-9)add('over','FT24',a.sd,[a.e.seq],'Flight time '+f1(ft)+' h in 24 consecutive hours, over the 8 h limit for a one-pilot crew (14 CFR 135.265(a)(4))');
+        else if(!one&&fh>8+1e-9)add('over','FT24',a.sd,[a.e.seq],'Flight time '+f1(fh)+' h between rest periods, over the 8 h limit for a two-pilot crew (14 CFR 135.265(a)(5))');
+        const need=ft<8?9:ft<9?10:11,red=need===11?9:8,comp=need+1;
+        if(fr<red-1e-9)add('over','REST',a.sd,[a.e.seq],'Only '+hm(fr)+' h of consecutive rest in the 24 h before this duty ends. With '+f1(ft)+' h of flight time it needs '+need+' h, or at least '+red+' h as reduced rest (14 CFR 135.265(b), (c))');
+        else if(fr<need-1e-9)add('check','REST',a.sd,[a.e.seq],'Rest of '+hm(fr)+' h in the 24 h before this duty ends is reduced rest. It is allowed only if a rest of at least '+comp+' h starts within 24 h of the start of the reduced rest (14 CFR 135.265(c))');
+      }else{
+        const ext=one?9:12;
+        if(ft>ext+1e-9)add('over','FT24',a.sd,[a.e.seq],'Flight time '+f1(ft)+' h in 24 consecutive hours, over the '+ext+' h maximum for a '+crew+' even with an extension (14 CFR 91.1059(b), (c))');
+        else if(ft>lim+1e-9)add('check','FT24',a.sd,[a.e.seq],'Flight time '+f1(ft)+' h in 24 consecutive hours is over '+lim+' h. Up to '+ext+' h is allowed only as an extension for circumstances beyond control that were not known at departure, and the rest after is then at least 12 h (14 CFR 91.1057(e), 91.1059(c))');
+        if(a.len>14+1e-9)add('over','FDP',a.sd,[a.e.seq],'Duty period '+hm(a.len)+' h, over the 14 h limit (14 CFR 91.1059(c)(2))');
+        if(fr<10-1e-9)add('over','REST',a.sd,[a.e.seq],'Only '+hm(fr)+' h of consecutive rest in the 24 h before this duty ends. At least 10 h is needed (14 CFR 91.1057(f), 91.1059(c)(1))');
+        const nx=an.find(b=>b.start>=a.end-1e-9&&b!==a);
+        if(nx){const xt=ft>lim+1e-9,mz=(a.dx.tz||0)>0,need=mz?(xt?18:14):(xt?12:10),gap=nx.start-a.end;
+          if(Math.round(gap*60)<Math.round(need*60))add('over','REST',nx.sd,[nx.e.seq],'Rest after the duty that ended '+serialToISO(a.ed)+' is '+hm(gap)+' h, under the '+need+' h needed'+(xt?' after a flight time extension':'')+(mz?' after a flight across time zones':'')+' (14 CFR 91.1059(c)('+(mz?6:5)+'))')}
+      }
+    });
+    /* calendar flight time: 135.267(a) and 91.1059(a) per quarter and year; 135.265(a) per month and year */
+    const ym=d=>{const t=serialToISO(d);return [+t.slice(0,4),+t.slice(5,7)]};
+    const qk=d=>{const [y,m]=ym(d);return y*4+Math.floor((m-1)/3)};
+    const run={},seen=new Set();
+    days.forEach(d=>{const h=byDay.get(d),[y,m]=ym(d),q=qk(d),mk=y*12+m;
+      ['q'+q,'y'+y,'m'+mk].forEach(x=>run[x]=(run[x]||0)+h);
+      const r=regDay(d);if(d<from)return;
+      const chk=(key,val,lim,code,msg)=>{if(val>lim+1e-6&&!seen.has(key)){seen.add(key);add('over',code,d,seqDay.get(d),msg)}};
+      if(r==='135'||r==='91K'){const sec=r==='135'?'14 CFR 135.267(a)':'14 CFR 91.1059(a)',two=run['q'+q]+(run['q'+(q-1)]||0);
+        chk('Q'+q,run['q'+q],500,'FTQ','Flight time '+f1(run['q'+q])+' h this calendar quarter, over the 500 h limit ('+sec+'(1))');
+        chk('QQ'+q,two,800,'FTQ','Flight time '+f1(two)+' h in this and the previous calendar quarter, over the 800 h limit ('+sec+'(2))');
+        chk('Y1400'+y,run['y'+y],1400,'FTY','Flight time '+f1(run['y'+y])+' h this calendar year, over the 1,400 h limit ('+sec+'(3))')}
+      if(r==='135S'){
+        chk('M'+mk,run['m'+mk],120,'FTM','Flight time '+f1(run['m'+mk])+' h this calendar month, over the 120 h limit (14 CFR 135.265(a)(2))');
+        chk('Y1200'+y,run['y'+y],1200,'FTY','Flight time '+f1(run['y'+y])+' h this calendar year, over the 1,200 h limit (14 CFR 135.265(a)(1))')}
+    });
+    /* 13 rest periods of 24 consecutive hours in each finished calendar quarter: 135.267(f) and 91.1057(g) */
+    const today=Math.floor(Date.now()/86400000)+25569,qStart=q=>isoToSerial(Math.floor(q/4)+'-'+String((q%4)*3+1).padStart(2,'0')+'-01');
+    const qs=new Map();usAn.forEach(a=>{const r=regOf(a);if(r==='135'||r==='91K')qs.set(qk(a.sd),a)});
+    qs.forEach((a,q)=>{const q0=qStart(q)*24,q1=qStart(q+1)*24;if(q1/24>today||q0/24<from)return;
+      let n=0,cur=q0;for(const x of mg){if(x[1]<=cur)continue;if(x[0]>=q1)break;if(x[0]-cur>=24-1e-9)n+=Math.floor((x[0]-cur+1e-9)/24);cur=Math.max(cur,x[1])}
+      if(q1-cur>=24-1e-9)n+=Math.floor((q1-cur+1e-9)/24);
+      if(n<13)add('check','DAYS',Math.floor(q1/24)-1,[a.e.seq],'About '+n+' periods of 24 consecutive hours free from duty in the quarter starting '+serialToISO(q0/24)+'. At least 13 are needed ('+(regOf(a)==='135'?'14 CFR 135.267(f)':'14 CFR 91.1057(g)')+'). Long breaks are counted as one per full 24 h')});
+  }
+  /* positioning: 700.43 (704 and 705) and 604.105 (604). Positioning is not a flight for the 700.28 table. AC 700-047: reporting for positioning starts the FDP; positioning after an FDP counts in hours of work. */
   rs.filter(r=>r.t==='positioning').sort((a,b)=>a.s-b.s).forEach(r=>{
-    const g=r.g||CFG.reg,r7=is7(g),d=Math.floor(r.s/24);if(d<from)return;
+    const g=r.g||CFG.reg,r7=is7(g),d=Math.floor(r.s/24);if(d<from||isUS(g))return;
     const pa=an.filter(a=>a.legs.length&&r.s>=a.end-1e-9&&r.s-a.end<=1+1e-9).pop();
     const na=an.find(a=>a.legs.length&&a.start>=r.e-1e-9&&a.start-r.e<=1+1e-9);
     const next=an.find(a=>a.start>=r.e-1e-9);const prev=an.filter(a=>a.end<=r.s+1e-9).pop();
@@ -543,7 +628,7 @@ function checkAll(list,from,rs){
       else if(next&&Math.round((next.start-r.e)*60)<Math.round((pa.dx.end==='home'?12:10)*60)&&r7)
         add('check','POS',next.sd,seq,'Only '+hm(next.start-r.e)+' h between the end of positioning and the next duty. Rest counts from the end of positioning (CAR 700.43(2))')}
     else if(na&&r7){const f=fc.get(na),how=na.end-r.s,max=f.base+f.ext+f.uoc;
-      if(how>max+1e-9)add('check','POS',d,[na.e.seq],'Positioning before flying is counted here as part of the flight duty period, which makes it '+hm(how)+' h against a '+hm(max)+' h maximum. The regulation text I could read does not cover positioning before a flight, so confirm with your operator')}
+      if(how>max+1e-9)add('over','POS',d,[na.e.seq],'Reporting for positioning starts the flight duty period, so positioning plus this flight duty is '+hm(how)+' h against a '+hm(max)+' h maximum (CAR 700.28, Transport Canada AC 700-047 sections 2.3 and 4.35)')}
     else if(r7){
       if(prev&&r.s-prev.end<10-1e-9)add('over','POS',d,[prev.e.seq],'Positioning that is not followed by a flight counts as a flight duty period, and it starts only '+hm(r.s-prev.end)+' h after the last duty. At least 10 h of rest is needed (CAR 700.43(4), 700.40)');
       if(next&&next.start-r.e<10-1e-9)add('over','POS',next.sd,[next.e.seq],'Positioning that is not followed by a flight counts as a flight duty period, so only '+hm(next.start-r.e)+' h of rest before the next duty is under the 10 h needed (CAR 700.43(4), 700.40)')}
@@ -557,7 +642,10 @@ function checkAll(list,from,rs){
     if(i>0&&r.s-res[i-1].e<10-1e-9&&r.s>=res[i-1].e)add('over','RAP',d,[],'Only '+hm(r.s-res[i-1].e)+' h between reserve availability periods on '+serialToISO(d)+'. At least 10 h is needed (CAR 700.70)')});
   return flags.sort((a,b)=>b.date-a.date);
 }
+/* Duty checks start on the date you choose, or else on the first flight that has duty times (no transition period is assumed). */
+function dutyFrom(){if(S.fromUser!=null)return S.fromUser;let d=Infinity;S.entries.forEach(e=>{if(typeof e.v[40]==='number'){const x=splitDT(e.v[40]);d=Math.min(d,x.hasDate?x.day:e.v[1])}});return isFinite(d)?d:Math.floor(Date.now()/86400000)+25569}
 function refreshFlags(){
+  S.from=dutyFrom();
   S.flags=checkAll(sorted(),S.from,S.rs);S.flagMap=new Map();
   S.flags.forEach(f=>f.seqs.forEach(q=>{const a=S.flagMap.get(q)||[];if(!a.some(x=>x.code===f.code))a.push(f);S.flagMap.set(q,a)}));S.fv=S.ver;
 }
@@ -566,7 +654,16 @@ function rolling(asOf){
   const ft=W=>S.entries.reduce((a,e)=>(e.v[2]!=='SIM'&&e.v[1]>asOf-W&&e.v[1]<=asOf)?a+hoursOf(e):a,0);
   const an=dutyPeriods(sorted());const rsd=S.rs.filter(r=>is7(r.g||CFG.reg));
   const hw=W=>an.reduce((a,p)=>(is7(regOf(p))&&p.sd>asOf-W&&p.sd<=asOf)?a+p.len:a,0)+rsd.reduce((a,r)=>{const d=Math.floor(r.s/24);return(d>asOf-W&&d<=asOf)?a+(r.e-r.s)*(r.t==='reserve'?0.33:1):a},0);
-  return {ft:(r7?[[28,112],[90,300],[365,1000]]:[[30,120],[90,300],[365,1200]]).map(([W,l])=>({W,l,v:ft(W)})),hw:r7?[[7,CFG.opt===2?70:60],[28,192],[365,2200]].map(([W,l])=>({W,l,v:hw(W)})):[]};
+  /* calendar periods for the US rules: from the first day of the month, quarter, previous quarter or year to asOf */
+  const t=serialToISO(asOf),y=+t.slice(0,4),m=+t.slice(5,7),qm=Math.floor((m-1)/3)*3+1;
+  const first=(yy,mm)=>{while(mm<1){mm+=12;yy--}return isoToSerial(yy+'-'+String(mm).padStart(2,'0')+'-01')};
+  const cal=(lab,d0,l)=>({lab,l,v:ft(asOf-d0+1)});
+  const reg=CFG.reg;let fl;
+  if(reg==='135'||reg==='91K')fl=[cal('Quarter',first(y,qm),500),cal('2 quarters',first(y,qm-3),800),cal('Year',first(y,1),1400)];
+  else if(reg==='135S')fl=[{lab:'7 days',l:34,v:ft(7)},cal('Month',first(y,m),120),cal('Year',first(y,1),1200)];
+  else if(reg==='91')fl=[];
+  else fl=(r7?[[28,112],[90,300],[365,1000]]:[[30,120],[90,300],[365,1200]]).map(([W,l])=>({lab:W+' days',l,v:ft(W)}));
+  return {ft:fl,hw:r7?[[7,CFG.opt===2?70:60],[28,192],[365,2200]].map(([W,l])=>({lab:W+' days',l,v:hw(W)})):[]};
 }
 
 /* ---------- views ---------- */
@@ -630,34 +727,36 @@ function viewDuty(){
   if(!S.loaded)return '<div class="empty">Import your logbook to check duty limits.</div>';
   const now=Math.floor(Date.now()/86400000)+25569;const R=rolling(now);
   const meter=(lab,o)=>'<div class="meter'+(o.v>=o.l*0.9?' hi':'')+'"><span>'+lab+'</span><span class="trk"><i style="width:'+Math.min(100,o.v/o.l*100)+'%"></i></span><span class="val">'+f1(o.v)+' / '+o.l+'</span></div>';
-  let h='<div class="card" style="margin-top:4px"><label class="f">Regulation for periods without their own choice<select id="regDef">'+Object.keys(REGS).map(k=>'<option value="'+k+'"'+(CFG.reg===k?' selected':'')+'>'+REGS[k]+'</option>').join('')+'</select></label><p class="note" style="margin:8px 0 0">Each flight duty, reserve or standby period can use a different regulation, so you can switch from day to day. Choose it on the flight (Duty section) or when you add a period below. The meters and limits here follow this default.</p></div>';
-  h+='<h2>Flight time, last '+R.ft.map(o=>o.W).join(' / ')+' days</h2>'+R.ft.map(o=>meter(o.W+' days',o)).join('');
-  h+=R.hw.length?'<h2>Hours of work, recorded duty only</h2>'+R.hw.map(o=>meter(o.W+' days',o)).join(''):'<h2>Hours of work</h2><div class="note">CAR 604 has no hours-of-work totals. They apply to CAR 704 and 705 only (CAR 700.29).</div>';
+  let h='<div class="banner" style="margin:4px 0 10px"><b>Reference only.</b> '+esc(DISCLAIMER)+'</div>';
+  h+='<div class="card" style="margin-top:4px"><label class="f">Regulation for periods without their own choice<select id="regDef">'+regOptions(CFG.reg)+'</select></label><p class="note" style="margin:8px 0 0">Each flight duty, reserve or standby period can use a different regulation, so you can switch from day to day. Choose it on the flight (Duty section) or when you add a period below. The meters and limits here follow this default.</p></div>';
+  h+=R.ft.length?'<h2>Flight time'+(isUS(CFG.reg)?', calendar periods to date':', last '+R.ft.map(o=>o.lab.replace(' days','')).join(' / ')+' days')+'</h2>'+R.ft.map(o=>meter(o.lab,o)).join(''):'<h2>Flight time</h2><div class="note">14 CFR Part 91 sets no flight time limits outside Subpart K (fractional ownership).</div>';
+  h+=R.hw.length?'<h2>Hours of work, recorded duty only</h2>'+R.hw.map(o=>meter(o.lab,o)).join(''):'<h2>Hours of work</h2><div class="note">'+(isUS(CFG.reg)?'The US rules have no hours-of-work totals. ':'CAR 604 has no hours-of-work totals. ')+'They apply to CAR 704 and 705 only (CAR 700.29).</div>';
   h+='<h2>Flags'+(S.flags.length?' ('+S.flags.length+')':'')+'</h2>';
   if(!S.flags.length)h+='<div class="card"><p style="margin:0">Nothing over a limit since '+serialToISO(S.from)+'. Add duty on and off times to flights to check duty periods and rest.</p></div>';
   else h+='<div>'+S.flags.slice(0,80).map(f=>{const e=S.entries.find(x=>x.seq===f.seqs[0]);return '<button class="flag" data-seq="'+f.seqs[0]+'"><span class="c'+(f.sev==='over'?'':' chk')+'">'+f.code+'</span><span><div class="t">'+esc(f.msg)+'</div><div class="dt">'+serialToISO(f.date)+(e?' · '+esc([e.v[2],e.v[6]&&e.v[7]?e.v[6]+'-'+e.v[7]:''].filter(Boolean).join(' · ')):'')+'</div></span></button>'}).join('')+(S.flags.length>80?'<div class="note" style="padding:10px 2px">Showing the 80 most recent.</div>':'')+'</div>';
   const rl=S.rs.slice().sort((x,y)=>y.s-x.s);const dt=v=>serialToISO(Math.floor(v/24))+' '+fmtT(Math.round((v%24)*60));
-  h+='<h2>Type of Duty</h2><div class="card"><p class="note" style="margin:0 0 10px">Daily flight duty sets the duty times on that day\'s flights. Positioning is travel as a passenger to or from a flight. Reserve counts as 33% and standby as 100% toward hours of work (CAR 700.29(3)). Positioning is counted at 100% here, which is an assumption, because the text I could read does not say. Reserve is also checked against the 14 h availability limit, the 10 h between periods and the reserve duty period limit (700.70). Reserve, standby and positioning are kept in this browser and are not written to the spreadsheet. Flight duty is written to the spreadsheet.</p>'
+  h+='<h2>Type of Duty</h2><div class="card"><p class="note" style="margin:0 0 10px">Daily flight duty sets the duty times on that day\'s flights. Positioning is travel as a passenger to or from a flight. Under CAR 704 and 705, reserve counts as 33% and standby as 100% toward hours of work (CAR 700.29(3)), and positioning counts at 100% (Transport Canada AC 700-047, section 4.27). Reserve is also checked against the 14 h availability limit, the 10 h between periods and the reserve duty period limit (700.70). Under the US rules, standby and positioning are treated as duty and reserve is not counted as rest. Reserve, standby and positioning are kept in this browser and are not written to the spreadsheet. Flight duty is written to the spreadsheet.</p>'
    +'<div class="grid"><label class="f full">Type<select id="rs_t"><option value="reserve">Reserve availability period</option><option value="standby">Standby</option><option value="positioning">Positioning (travel as a passenger)</option><option value="flight">Daily flight duty (from departure and arrival)</option></select></label>'
-   +'<label class="f full">Regulation<select id="rs_g">'+Object.keys(REGS).map(k=>'<option value="'+k+'"'+(CFG.reg===k?' selected':'')+'>'+REGS[k]+'</option>').join('')+'</select></label>'
+   +'<label class="f full">Regulation<select id="rs_g">'+regOptions(CFG.reg)+'</select></label>'
    +'<div class="note full" style="grid-column:1/-1">For flight duty, enter the first departure and the last arrival. Duty starts '+CFG.lead+' min before departure and ends '+CFG.trail+' min after arrival (change this in Settings). It is saved on the first flight of that date in your logbook, and appears in its duty times.</div>'
    +'<label class="f">Starts, date<input id="rs_sd" type="date"></label><label class="f">Starts, time<input id="rs_st" type="text" inputmode="numeric" placeholder="0600" maxlength="5" autocomplete="off"></label>'
    +'<label class="f">Ends, date<input id="rs_ed" type="date"></label><label class="f">Ends, time<input id="rs_et" type="text" inputmode="numeric" placeholder="1800" maxlength="5" autocomplete="off"></label></div>'
    +'<div class="actions" style="margin-top:10px"><button class="btn" id="rs_add" type="button">Add period</button></div>'
    +(rl.length?'<ul class="list" style="margin-top:10px">'+rl.slice(0,30).map(r=>'<li style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0"><span><b>'+(r.t==='reserve'?'Reserve':r.t==='positioning'?'Positioning':'Standby')+'</b> · '+(r.g||CFG.reg)+' · '+dt(r.s)+' to '+dt(r.e)+' · '+hm(r.e-r.s)+' h</span><button class="btn rsdel" data-id="'+r.id+'" type="button">Remove</button></li>').join('')+'</ul>':'')+'</div>';
   h+='<h2>Settings</h2><div class="card"><label class="f">Check duty limits from<input id="dutyFrom" type="date" value="'+serialToISO(S.from)+'"></label>'
-   +'<p class="note" style="margin:8px 0 14px">Transport Canada gives Subpart 703 and 704 operators a 48-month transition after the rules were published in December 2018, so this starts at 12 December 2022. Change it to the date your operator moved to these rules. Flight time before this date still counts toward the rolling totals.</p>'
+   +'<p class="note" style="margin:8px 0 14px">Checks start on the first flight that has duty times. Pick a different date if you want them to start later. Flight time before this date still counts toward the rolling totals.</p>'
    +'<div class="grid" style="margin-bottom:14px"><label class="f">Report before departure, min<input id="dLead" type="number" min="0" max="600" step="5" inputmode="numeric" value="'+CFG.lead+'"></label><label class="f">Release after arrival, min<input id="dTrail" type="number" min="0" max="600" step="5" inputmode="numeric" value="'+CFG.trail+'"></label></div>'
    +'<label class="f" style="margin-bottom:14px">CAR 604 minimum rest, h<input id="rest604" type="number" min="4" max="24" step="0.5" inputmode="decimal" value="'+CFG.rest+'"></label><p class="note" style="margin:-6px 0 14px">The 604 text I could read says crews must get the minimum rest but not how long it is. Enter your operator\'s figure. The split-duty and unforeseen-circumstances extensions are added to it.</p>'
    +'<label class="f">Days free from duty option (CAR 704 and 705)<select id="hwOpt"><option value="1"'+(CFG.opt===1?' selected':'')+'>Option 1: 60 h in 7 days, 1 day free in 168 h and 4 in 672 h</option><option value="2"'+(CFG.opt===2?' selected':'')+'>Option 2: 70 h in 7 days, 120 h free in 504 h</option></select></label>'
    +'<p class="note" style="margin:8px 0 0">Your operator picks the option (CAR 700.29(1)(c) or (d)). Option 2 also allows no early, late or night duty, no flight duty period over 12 h and no more than 24 h of duty in 48 h in those weeks.</p></div>';
-  h+='<h2>What is checked</h2><div class="note"><p style="margin:0 0 6px"><b>CAR 704 and 705</b> use Division III of Part VII (CARs 700.19 to 700.72), which is the same text for both subparts.</p><ul>'
+  h+='<h2>What is checked</h2><div class="note"><p style="margin:0 0 6px"><b>CAR 704</b> (commuter operations) <b>and CAR 705</b> (airline operations) use Division III of Part VII, Flight Crew Member Fatigue Management (CARs 700.19 to 700.72), which is the same text for both subparts.</p><ul>'
    +'<li>Flight time: 112 h in 28 days, 300 h in 90 days, 1,000 h in 365 days (700.27).</li>'
    +'<li>Flight duty period against the 700.28 table (9 to 13 h for two pilots, by report time, flights and average flight length), the day VFR table (700.28(9)) and augmented crews (700.60). There is no flat 14 h limit.</li>'
-   +'<li>Split duty (700.50) and unforeseen operational circumstances (700.63), with the 10% in 90 days expectation.</li>'
+   +'<li>Split duty (700.50) and unforeseen operational circumstances (700.63): up to 2 h, 1 h for a single-pilot crew, and 3 h for an augmented crew with one flight.</li>'
    +'<li>Rest (700.40), time zone changes (700.42), early, late and night duty (700.41) and the circadian window (700.51). Early duty begins 02:00 to 06:59, late duty ends 00:00 to 01:59, night duty begins 13:00 to 01:59 and ends after 01:59. A local night\'s rest is 9 h free between 22:30 and 09:30.</li>'
    +'<li>Hours of work: 192 h in 28 days, 2,200 h in 365 days, 60 or 70 h in 7 days, with reserve at 33% and standby at 100% (700.29). Days free from duty under the option you pick.</li>'
    +'<li>Reserve: 14 h availability period, 10 h between periods, and the 14 to 18 h reserve duty period limit (700.70).</li>'
+   +'<li>Positioning right before a flight duty period is part of that flight duty period, because reporting for positioning starts it (AC 700-047, sections 2.3 and 4.35).</li>'
    +'<li>Positioning straight after a flight duty period: if the duty plus positioning goes over the maximum, the rest is the hours of work (up to 3 h over) or the hours of work plus the excess (more than 3 h over), never less than the normal rest, and it cannot go more than 7 h over (700.43). Positioning not followed by a flight counts as a flight duty period for rest. Positioning is not a flight for the 700.28 table.</li></ul>'
    +'<p style="margin:0 0 6px"><b>CAR 604</b> (private operator) has its own rules in CARs 604.98 to 604.106.</p><ul>'
    +'<li>Flight time: 120 h in 30 days, 300 h in 90 days, 1,200 h in 12 months (604.98). The 8 h in 24 h limit for single-pilot IFR is not checked.</li>'
@@ -666,9 +765,14 @@ function viewDuty(){
    +'<li>Days free: at least 36 consecutive hours in any 7 days, or at least 3 consecutive calendar days in any 17 days (604.104).</li>'
    +'<li>Positioning straight after a flight duty period: if the duty plus positioning goes over the 604.99 limit, the rest grows by half of the excess (604.105).</li>'
    +'<li>Rest uses the minimum you enter in Settings, because I could not find the number in the text. Hours of work, reserve and standby limits, time zone, early, late and night and circadian rules are not part of 604, so they are not applied.</li></ul>'
-   +'<p style="margin:0 0 6px"><b>Not checked, any regulation:</b> whether you are actually acclimatized (you enter the time zone difference yourself), reserve notice times, the 120 h rest after going over 60 h in 7 days (700.29(2)), delayed reporting (604.103, 700.52), long-range flights (700.61, 700.62), controlled rest (604.106, 700.72), and augmented-crew reserve limits.</p>'
-   +'<p style="margin:0 0 6px">Times use the 24-hour clock and are read as local time where you are acclimatized. Totals only include duty periods that have times, so real hours of work can be higher. Days with flights but no recorded duty times count as busy from 09:30 to 22:30. Flight time is added up across all your flights whichever regulation each day uses, and each day is judged against the limits of its own regulation. This is a planning aid, not a compliance finding. Confirm against the regulations and your company operations manual.</p>'
-   +'<p style="margin:0">Sources: <a href="https://laws-lois.justice.gc.ca/ENG/REGULATIONS/SOR-96-433/page-69.html" target="_blank" rel="noopener">CARs 604.98 to 604.106</a> · <a href="https://laws-lois.justice.gc.ca/eng/regulations/sor-96-433/page-83.html" target="_blank" rel="noopener">CARs 700.27 to 700.28</a> · <a href="https://laws-lois.justice.gc.ca/eng/regulations/sor-96-433/page-84.html" target="_blank" rel="noopener">CARs 700.29 to 700.60</a> · <a href="https://tc.canada.ca/en/aviation/reference-centre/advisory-circulars/advisory-circular-ac-no-700-047" target="_blank" rel="noopener">Transport Canada AC 700-047</a></p></div>';
+   +'<p style="margin:0 0 6px"><b>14 CFR Part 135</b> (US commuter and on-demand) uses Subpart F. On-demand flying uses 135.267 unless the operator has chosen 135.265.</p><ul>'
+   +'<li>On-demand (135.267): 8 h of flight time in 24 consecutive hours for one pilot or 10 h for two, at least 10 consecutive hours of rest in the 24 h before a duty ends (so no more than 14 h of duty), 500 h a calendar quarter, 800 h in two quarters, 1,400 h a calendar year, and 13 periods of 24 h free from duty each quarter.</li>'
+   +'<li>Scheduled (135.265): 8 h of flight time in 24 h for one pilot or 8 h between rests for two, 34 h in 7 days, 120 h a calendar month, 1,200 h a calendar year, rest of 9, 10 or 11 h in the 24 h before a duty ends depending on flight time (reduced rest is flagged to check), and 24 h free from duty in any 7 days.</li></ul>'
+   +'<p style="margin:0 0 6px"><b>14 CFR Part 91</b> sets no flight, duty or rest limits for general aviation, so those periods are recorded but not checked. <b>Subpart K</b> (fractional ownership) has its own: 14 h duty, 8 h of flight time for one pilot or 10 h for two in 24 h (up to 9 or 12 h as an extension for circumstances beyond control), 10 h of rest before duty and in the 24 h before it ends, 10 h after (12 h after an extension, 14 or 18 h across time zones), the same quarterly and yearly totals as 135.267, and 13 periods of 24 h free each quarter (91.1057, 91.1059).</p>'
+   +'<p style="margin:0 0 6px">Under the US rules a crew counts as two pilots unless you tick Single-pilot crew on the flight. Time zone difference above 0 counts as a flight across time zones for Subpart K.</p>'
+   +'<p style="margin:0 0 6px"><b>Not checked, any regulation:</b> whether you are actually acclimatized (you enter the time zone difference yourself), reserve notice times, the 120 h rest after going over 60 h in 7 days (700.29(2)), delayed reporting (604.103, 700.52), long-range flights (700.61, 700.62), controlled rest (604.106, 700.72), and augmented-crew reserve limits, the US rest after going over flight time limits for reasons beyond control (135.267(e)), US augmented crews (91.1061) and flight instructor limits (61.195).</p>'
+   +'<p style="margin:0 0 6px">Times use the 24-hour clock and are read as local time where you are acclimatized. Totals only include duty periods that have times, so real hours of work can be higher. Days with flights but no recorded duty times count as busy from 09:30 to 22:30. Flight time is added up across all your flights whichever regulation each day uses, and each day is judged against the limits of its own regulation. '+esc(DISCLAIMER)+'</p>'
+   +'<p style="margin:0">Sources: <a href="https://laws-lois.justice.gc.ca/ENG/REGULATIONS/SOR-96-433/page-69.html" target="_blank" rel="noopener">CARs 604.98 to 604.106</a> · <a href="https://laws-lois.justice.gc.ca/eng/regulations/sor-96-433/page-83.html" target="_blank" rel="noopener">CARs 700.27 to 700.28</a> · <a href="https://laws-lois.justice.gc.ca/eng/regulations/sor-96-433/page-84.html" target="_blank" rel="noopener">CARs 700.29 to 700.60</a> · <a href="https://tc.canada.ca/en/aviation/reference-centre/advisory-circulars/advisory-circular-ac-no-700-047" target="_blank" rel="noopener">Transport Canada AC 700-047</a> · <a href="https://www.ecfr.gov/current/title-14/chapter-I/subchapter-G/part-135/subpart-F" target="_blank" rel="noopener">14 CFR 135 Subpart F</a> · <a href="https://www.ecfr.gov/current/title-14/chapter-I/subchapter-F/part-91/subpart-K" target="_blank" rel="noopener">14 CFR 91 Subpart K</a> · <a href="https://www.faa.gov/faq/what-are-crewmember-flight-and-duty-time-and-rest-requirements" target="_blank" rel="noopener">FAA flight and duty time FAQ</a></p></div>';
   return h;
 }
 function viewFile(){
@@ -682,6 +786,7 @@ function viewFile(){
   h+='<div class="card"><h3>Create a new logbook</h3><p>Makes a new, empty logbook spreadsheet from scratch, in the same style and column layout. It has a Logbook sheet, Dashboard, Reports and a Print Page, all with formulas, so anyone can use it. It does not need your own file, and nothing you have loaded is changed.</p>'
    +'<label class="f">Pilot name (printed on the sheets)<input id="newName" type="text" value="'+esc(S.newName!=null?S.newName:me())+'" autocomplete="off"></label>'
    +'<div class="actions"><button class="btn primary" id="createNew">Create new logbook .xlsx</button></div></div>';
+  if(window.LogImporter)h+=window.LogImporter.card();
   if(!S.loaded)h+='<div class="card"><h3>Look around first</h3><p>Load a few made-up flights to try adding and editing. Export is off for sample entries.</p><div class="actions"><button class="btn" id="sample">Load sample entries</button></div></div>';
   if(S.loaded){
     h+='<div class="card"><h3>Local copy</h3><p>Your logbook is stored in this browser so it is here next time. It is not uploaded anywhere.</p><div class="actions"><button class="btn danger" id="clear">Remove from this browser</button></div></div>';
@@ -747,7 +852,7 @@ function openEditor(i){
    +field('f_from','From',e.v[6]||'','text','dl_apt')+field('f_to','To',e.v[7]||'','text','dl_apt')
    +'<label class="f full">Remarks<textarea id="f_rem" rows="2">'+esc(stripDx(stripAug(e.v[8])))+'</textarea></label></div>'
    +dl('dl_type',types)+dl('dl_reg',uniq(3,60))+dl('dl_name',[...new Set([...uniq(4,60),...uniq(5,60)])])+dl('dl_apt',[...new Set([...uniq(6,120),...uniq(7,120)])])
-   +'<fieldset><legend>Duty (local time, 24-hour clock)</legend><div class="grid"><label class="f full">Regulation<select id="f_regl"><option value="">Default ('+REGS[CFG.reg]+')</option>'+Object.keys(REGS).map(k=>'<option value="'+k+'"'+(dx.reg===k?' selected':'')+'>'+REGS[k]+'</option>').join('')+'</select></label>'
+   +'<fieldset><legend>Duty (local time, 24-hour clock)</legend><div class="grid"><label class="f full">Regulation<select id="f_regl">'+regOptions(dx.reg,true)+'</select></label>'
    +'<label class="f">Duty on, date<input id="f_ond" type="date" value="'+dOn.date+'"></label><label class="f">Duty on, time<input id="f_ont" type="text" inputmode="numeric" placeholder="0830" maxlength="5" autocomplete="off" value="'+dOn.time+'"></label>'
    +'<label class="f">Duty off, date<input id="f_offd" type="date" value="'+dOff.date+'"></label><label class="f">Duty off, time<input id="f_offt" type="text" inputmode="numeric" placeholder="1745" maxlength="5" autocomplete="off" value="'+dOff.time+'"></label>'
    +'<label class="f full">Augmented crew<select id="f_aug"><option value="">None (two-pilot crew)</option>'+Object.keys(AUG).map(k=>'<option value="'+k+'"'+(augOf(e.v[8])===k?' selected':'')+'>'+AUG[k][0]+' · up to '+AUG[k][1]+' h</option>').join('')+'</select></label></div>'
@@ -757,10 +862,11 @@ function openEditor(i){
    +'<label class="f">Hours away from home base<input id="f_away" type="number" step="1" min="0" inputmode="numeric" placeholder="0" value="'+(dx.away||'')+'"></label>'
    +'<label class="f">Unforeseen-circumstances extension, h<input id="f_uoc" type="number" step="0.25" min="0" inputmode="decimal" placeholder="0" value="'+(dx.uoc||'')+'"></label>'
    +'<label class="f full" style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px"><input id="f_vfr" type="checkbox" style="width:auto;min-height:0"'+(dx.vfr?' checked':'')+'> All flights day VFR (uses the day VFR table)</label>'
+   +'<label class="f full" style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px"><input id="f_sp" type="checkbox" style="width:auto;min-height:0"'+(dx.sp?' checked':'')+'> Single-pilot crew</label>'
    +'<label class="f">Split-duty break starts, date<input id="f_sbd" type="date" value="'+sb.sd+'"></label><label class="f">Break starts, time<input id="f_sbt" type="text" inputmode="numeric" placeholder="1300" maxlength="5" autocomplete="off" value="'+sb.st+'"></label>'
    +'<label class="f">Break ends, date<input id="f_sed" type="date" value="'+sb.ed+'"></label><label class="f">Break ends, time<input id="f_set" type="text" inputmode="numeric" placeholder="1600" maxlength="5" autocomplete="off" value="'+sb.et+'"></label></div>'
-   +'<div class="note" style="margin-top:6px">Time zone difference is how far local time at the end of this duty is from the last place you were acclimatized (72 h in one zone under 4 h difference, 96 h at 4 h or more). It sets the longer rest from 700.42 and turns off the early/late/night check from 700.41. Split duty needs a break of at least 60 min in suitable accommodation inside this duty. Unforeseen-circumstances extension is the time the pilot-in-command added for events outside the operator\'s control.</div></details>'
-   +'<div class="sumline" id="d_tot"></div><div class="note" style="margin-top:6px">Enter the full duty period once, on the first flight of the day. Other flights that day count toward it automatically. The sheet keeps the date and time, and shows the time.</div><div id="d_chk" style="margin-top:10px"></div></fieldset>'
+   +'<div class="note" style="margin-top:6px">Time zone difference is how far local time at the end of this duty is from the last place you were acclimatized (72 h in one zone under 4 h difference, 96 h at 4 h or more). It sets the longer rest from 700.42 and turns off the early/late/night check from 700.41. Split duty needs a break of at least 60 min in suitable accommodation inside this duty. Unforeseen-circumstances extension is the time the pilot-in-command added for events outside the operator\'s control. Single-pilot crew sets the one-pilot limits.</div></details>'
+   +'<div class="sumline" id="d_tot"></div><div class="note" style="margin-top:6px">Enter the full duty period once, on the first flight of the day. Other flights that day count toward it automatically. The sheet keeps the date and time, and its Total Duty column shows the full length, past midnight and over 24 h included. Duty is for reference only.</div><div id="d_chk" style="margin-top:10px"></div></fieldset>'
    +'<fieldset><legend>Quick hours</legend>'
    +'<div class="grid"><div class="full"><div class="seg" role="radiogroup" aria-label="Aircraft"><label><input type="radio" name="q_cat" value="me" checked><span>Multi-engine</span></label><label><input type="radio" name="q_cat" value="se"><span>Single-engine</span></label><label><input type="radio" name="q_cat" value="sim"><span>Simulator</span></label></div></div>'
    +'<div class="full" id="q_rolewrap"><div class="seg" role="radiogroup" aria-label="Your role"><label><input type="radio" name="q_role" value="pic" checked><span>PIC</span></label><label><input type="radio" name="q_role" value="cp"><span>Co-pilot</span></label><label><input type="radio" name="q_role" value="dual"><span>Dual</span></label></div></div>'
@@ -818,7 +924,7 @@ function collectV(){
   const v={1:$('#f_date').value?isoToSerial($('#f_date').value):0,2:$('#f_type').value.trim().toUpperCase()};
   [[3,'#f_reg'],[4,'#f_pic'],[5,'#f_co'],[6,'#f_from'],[7,'#f_to']].forEach(([c,id])=>{const x=$(id).value.trim();if(x)v[c]=x});
   {const ak=$('#f_aug').value;const dxo={};const en=$('#f_end').value;if(en)dxo.end=en;const tzv=parseFloat($('#f_tz').value),awv=parseFloat($('#f_away').value),uov=parseFloat($('#f_uoc').value);
-    if(tzv>0)dxo.tz=tzv;if(awv>0)dxo.away=awv;if(uov>0)dxo.uoc=uov;if($('#f_vfr').checked)dxo.vfr=1;if($('#f_regl').value)dxo.reg=$('#f_regl').value;
+    if(tzv>0)dxo.tz=tzv;if(awv>0)dxo.away=awv;if(uov>0)dxo.uoc=uov;if($('#f_vfr').checked)dxo.vfr=1;if($('#f_sp').checked)dxo.sp=1;if($('#f_regl').value)dxo.reg=$('#f_regl').value;
     const sbs=parseT($('#f_sbt').value),sbe=parseT($('#f_set').value);
     if(sbs!=null&&sbe!=null&&$('#f_sbd').value&&$('#f_sed').value)dxo.split=$('#f_sbd').value+'T'+fmtT(sbs).replace(':','')+'/'+$('#f_sed').value+'T'+fmtT(sbe).replace(':','');
     const r=(stripDx(stripAug($('#f_rem').value))+(ak?' '+augTag(ak):'')+(Object.keys(dxo).length?' '+dxTag(dxo):'')).trim();if(r)v[8]=r}
@@ -837,7 +943,7 @@ function updDuty(){
   const old=editing.isNew?null:S.entries[editing.i];const seq=old?old.seq:S.seq+1;
   const draft={v,st:{},seq};if(old)[38,39].forEach(c=>{if(old.v[c]!=null)draft.v[c]=old.v[c]});
   const list=S.entries.filter(x=>x!==old).concat([draft]).sort((a,b)=>a.v[1]-b.v[1]||a.seq-b.seq);
-  const fl=checkAll(list,S.from,S.rs).filter(f=>f.seqs.includes(seq));
+  const fl=checkAll(list,S.fromUser!=null?S.fromUser:Math.min(S.from,v[1]),S.rs).filter(f=>f.seqs.includes(seq));
   $('#d_chk').innerHTML=fl.length?fl.map(f=>'<div class="banner" style="margin:6px 0"><b>'+f.code+'</b> · '+esc(f.msg)+'</div>').join(''):(both?'<div class="note">No duty limits exceeded with these times.</div>':'');
 }
 function closeEditor(){$('#sheetHost').innerHTML='';document.body.style.overflow='';editing=null}
@@ -890,7 +996,7 @@ document.addEventListener('change',async ev=>{
     catch(e){toast(e.message||'Could not read that file.')}
     t.value='';
   }
-  if(t.id==='dutyFrom'&&t.value){S.from=isoToSerial(t.value);try{localStorage.setItem('dutyFrom',t.value)}catch(e){}S.ver++;render()}
+  if(t.id==='dutyFrom'){if(t.value){S.fromUser=isoToSerial(t.value);try{localStorage.setItem('dutyFrom',t.value)}catch(e){}}else{S.fromUser=null;try{localStorage.removeItem('dutyFrom')}catch(e){}}S.ver++;render()}
   if(t.id==='dLead'||t.id==='dTrail'){const n=parseInt(t.value);if(n>=0&&n<=600){const k=t.id==='dLead'?'lead':'trail';CFG[k]=n;try{localStorage.setItem(k==='lead'?'dutyLead':'dutyTrail',String(n))}catch(e){}setTimeout(render,0)}}
   if(t.id==='regDef'){CFG.reg=t.value;try{localStorage.setItem('dutyReg',t.value)}catch(e){}S.ver++;setTimeout(render,0)}
   if(t.id==='rest604'){const n=parseFloat(t.value);if(n>=4&&n<=24){CFG.rest=n;try{localStorage.setItem('dutyRest604',String(n))}catch(e){}S.ver++;setTimeout(render,0)}}
@@ -905,6 +1011,9 @@ render();
 restore().then(ok=>{if(ok){S.tab='log';render()}});
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){navigator.serviceWorker.register('sw.js').catch(()=>{});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(S.tab==='file')render()})}
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+/* hooks for importer.js: open a logbook built from another pilot's spreadsheet */
+window.__logbookState=()=>({loaded:S.loaded,sample:S.sample,dirty:S.dirty,count:S.entries.length,name:S.fileName});
+window.__importLogbook=async(buf,name,rows)=>{await loadWorkbook(buf,name);S.entries=rows.map((v,i)=>({v,st:{},seq:i}));S.seq=S.entries.length;S.rs=[];S.dirty=true;S.tab='log';S.shown=80;S.q='';S.ftype='';S.fyear='';S.ver++;persist();render();return S.entries.length};
 window.__S=S;window.__build=buildXlsx;window.__check=checkAll;window.__CFG=CFG;
 })();
 </script>

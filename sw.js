@@ -1,8 +1,8 @@
 /* Pilot Logbook offline cache.
    Opens from the saved copy straight away, then fetches the latest version in the
    background when there is a connection, so the next launch is up to date. */
-const CACHE = 'pilot-logbook-v6';
-const FILES = ['./', './index.html', './jszip.min.js', './newlogbook.js', './manifest.webmanifest',
+const CACHE = 'pilot-logbook-v8';
+const FILES = ['./', './index.html', './jszip.min.js', './newlogbook.js', './importer.js', './manifest.webmanifest',
   './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
